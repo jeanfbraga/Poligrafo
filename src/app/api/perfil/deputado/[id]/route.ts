@@ -1,11 +1,17 @@
 import { NextResponse } from "next/server";
 import { checkRateLimit } from "@/lib/api-rate-limit";
+import { cacheSeCompleta } from "@/lib/cache-cdn";
 import { supabasePerfilAdmin } from "@/lib/supabase-perfil";
 import { buscarCotaDeputado, buscarServidoresDeputado, buscarVotosDeputado } from "@/lib/perfil-deputado/consultas";
 import congressoIndex from "@/services/integrations/data/congresso-index.json";
 
-export const dynamic = 'force-dynamic';
-export const revalidate = 0;
+/** O CPF vem da Câmara e só serve para achar os bens no servidor: fica fora do `perfil`, que vai ao navegador. */
+interface PerfilDaCamara {
+  perfil: any;
+  cpf: string | null;
+  /** A Câmara respondeu: o perfil está inteiro e a resposta pode ficar em cache. */
+  completo: boolean;
+}
 
 function parseIdDeputado(rawId?: string): { idStr: string; idNum: number } | null {
   if (!rawId) return null;
@@ -115,7 +121,7 @@ function montarObjetoPerfilCompleto(params: {
   };
 }
 
-async function buscarPerfilLiveCamara(idDeputadoNum: number, info: any) {
+async function buscarPerfilLiveCamara(idDeputadoNum: number, info: any): Promise<PerfilDaCamara> {
   const API_BASE = "https://dadosabertos.camara.leg.br/api/v2";
   try {
     const [depRes, frentesRes, orgaosRes, profRes, histRes] = await Promise.allSettled([
@@ -144,16 +150,14 @@ async function buscarPerfilLiveCamara(idDeputadoNum: number, info: any) {
     });
 
     void persistirPerfilNoBanco(perfilCompleto);
-    return perfilCompleto;
+    return { perfil: perfilCompleto, cpf: depData?.cpf ?? null, completo: Boolean(depData) };
   } catch (e) {
     console.warn(`[Perfil Live Câmara] Falha ao consultar deputado ${idDeputadoNum}:`, e);
-    return montarPerfilFallback(info, idDeputadoNum);
+    return { perfil: montarPerfilFallback(info, idDeputadoNum), cpf: null, completo: false };
   }
 }
 
-async function enriquecerMandatoSeNecessario(perfil: any, idDeputadoNum: number) {
-  if (!perfil) return null;
-  if (perfil.data_posse !== undefined) return perfil;
+async function completarComCamara(perfil: any, idDeputadoNum: number): Promise<PerfilDaCamara> {
   try {
     const API_BASE = "https://dadosabertos.camara.leg.br/api/v2";
     const [depRes, histRes] = await Promise.allSettled([
@@ -164,11 +168,12 @@ async function enriquecerMandatoSeNecessario(perfil: any, idDeputadoNum: number)
     const histData = histRes.status === "fulfilled" ? histRes.value?.dados : [];
     const mandato = mandatoDoHistorico(histData, depData?.ultimoStatus);
     return {
-      ...perfil,
-      ...camposDoMandato(mandato),
+      perfil: { ...perfil, ...camposDoMandato(mandato) },
+      cpf: depData?.cpf ?? null,
+      completo: Boolean(depData) && histRes.status === "fulfilled",
     };
   } catch {
-    return perfil;
+    return { perfil, cpf: null, completo: false };
   }
 }
 
@@ -188,7 +193,7 @@ async function buscarPerfilBasico(supabase: any, idDeputadoNum: number, idDeputa
   }
 
   const mesclado = mesclarPerfilComIndex(perfilData, info);
-  return enriquecerMandatoSeNecessario(mesclado, idDeputadoNum);
+  return completarComCamara(mesclado, idDeputadoNum);
 }
 
 async function persistirProducaoNoBanco(producao: any[]) {
@@ -288,16 +293,11 @@ function montarRespostaBensHistorico(bens: any[]) {
  * Bens declarados ao TSE pela nossa base, só pelo CPF que a Câmara publica. Sem o TSE ao vivo
  * (recusa servidores de nuvem) e sem procurar pelo nome, que trazia bens de homônimo (12/10/2026).
  */
-async function buscarBensBancoPerfil(perfil: any): Promise<any[]> {
-  const cpf = perfil?.cpf ? String(perfil.cpf).replace(/\D/g, "") : null;
-  if (!cpf || !cpfValido(cpf)) return [];
-  const { buscarBensHistoricoTSE } = await import("@/services/integrations/tse/bens");
-  return buscarBensHistoricoTSE(cpf);
-}
-
-async function buscarPatrimonioTseDeputado(perfil: any): Promise<any | null> {
+async function buscarPatrimonioTseDeputado(cpf: string | null): Promise<any | null> {
+  if (!cpfValido(cpf)) return null;
   try {
-    const bens = await buscarBensBancoPerfil(perfil);
+    const { buscarBensHistoricoTSE } = await import("@/services/integrations/tse/bens");
+    const bens = await buscarBensHistoricoTSE(String(cpf));
     return bens.length > 0 ? montarRespostaBensHistorico(bens) : null;
   } catch (err) {
     console.warn("[API Perfil Deputado] Erro ao buscar dados do TSE:", err);
@@ -326,22 +326,18 @@ export async function GET(
   }
 
   try {
-    const perfil = await buscarPerfilBasico(supabase, parsed.idNum, parsed.idStr);
-    if (!perfil) {
-      return NextResponse.json(
-        { error: `Parlamentar com ID ${parsed.idStr} não encontrado.` },
-        { status: 404 }
-      );
-    }
+    const { perfil, cpf, completo } = await buscarPerfilBasico(supabase, parsed.idNum, parsed.idStr);
 
     const [votos, producao, servidores, cota, tse] = await Promise.all([
       buscarVotosDeputado(supabase, parsed.idNum),
       buscarProducaoDeputado(supabase, parsed.idNum),
       buscarServidoresDeputado(supabase, parsed.idNum),
       buscarCotaDeputado(supabase, parsed.idNum),
-      buscarPatrimonioTseDeputado(perfil),
+      buscarPatrimonioTseDeputado(cpf),
     ]);
 
+    // Lista vazia pode ser só o banco fora do ar: nesse caso a resposta não fica em cache.
+    const guardar = completo && [votos, producao, servidores, cota].every((lista) => lista.length > 0);
     return NextResponse.json({
       perfil,
       votos,
@@ -349,7 +345,8 @@ export async function GET(
       servidores,
       cota,
       tse,
-    });
+      tse_indisponivel: !cpfValido(cpf),
+    }, { headers: cacheSeCompleta(guardar) });
   } catch (error: any) {
     console.error("[API Perfil Deputado] Erro ao buscar dados:", error);
     return NextResponse.json(

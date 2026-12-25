@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { checkRateLimit } from "@/lib/api-rate-limit";
+import { cacheSeCompleta } from "@/lib/cache-cdn";
 import { supabasePerfilAdmin } from "@/lib/supabase-perfil";
 
 function formatarFallbackProjeto(prop: any, autoresJson: any[], tramitacoesJson: any[]) {
@@ -69,7 +70,7 @@ export async function GET(
       .single();
 
     if (!error && data) {
-      return NextResponse.json(data);
+      return NextResponse.json(data, { headers: cacheSeCompleta(true) });
     }
 
     const fallbackData = await buscarProjetoCamaraFallback(idProjeto);

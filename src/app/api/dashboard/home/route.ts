@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { checkRateLimit } from "@/lib/api-rate-limit";
+import { cacheSeCompleta } from "@/lib/cache-cdn";
 import {
 	agregarEmendasPorUf,
 	agruparCeapPorUf,
@@ -8,8 +9,6 @@ import {
 import { rankingMenosPresentes } from "@/lib/frequencia";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import congressoIndex from "@/services/integrations/data/congresso-index.json";
-
-export const revalidate = 0; // Temporariamente sem cache para dev
 
 // Os bancos não têm leitura pública (a chave anon é pública por natureza e daria acesso
 // direto às tabelas, inclusive CPFs). Só o servidor lê, pela chave de serviço.
@@ -215,7 +214,8 @@ export async function GET(request: Request) {
 	try {
 		const resultados = await consultarViewsDashboard(supabaseAdmin);
 		const payload = montarRespostaDashboard(resultados, supabaseUrl);
-		return NextResponse.json(payload);
+		const completa = resultados.every((r) => !r.error);
+		return NextResponse.json(payload, { headers: cacheSeCompleta(completa) });
 	} catch (error: any) {
 		console.error("[DASHBOARD HOME] Erro ao montar dashboard:", error);
 		return NextResponse.json(

@@ -100,4 +100,9 @@ describe("acaoDoJob — botão principal do Perfil", () => {
 		expect(acaoDoJob(v("partial")).tipo).toBe("rolar");
 		expect(acaoDoJob(v("error")).tipo).toBe("rolar");
 	});
+
+	it("sem declaração na base ≠ consulta que não pôde ser feita", () => {
+		expect(resumoDoPerfil({ tse: null }, HOJE)[0].sub).toBe("sem declaração no TSE");
+		expect(resumoDoPerfil({ tse: null, tse_indisponivel: true }, HOJE)[0].sub).toBe("consulta ao TSE indisponível agora");
+	});
 });

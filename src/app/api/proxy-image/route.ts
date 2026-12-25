@@ -23,7 +23,7 @@ export async function GET(request: Request) {
 				return new NextResponse(buffer, {
 					headers: {
 						"Content-Type": matches[1],
-						"Cache-Control": "public, max-age=86400",
+						"Cache-Control": "public, max-age=86400, s-maxage=86400",
 					},
 				});
 			}

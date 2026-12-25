@@ -35,10 +35,12 @@ function textoVariacao(pct: number | null, anoAnterior: unknown): string {
 	return ` · ${sinal}${Math.round(pct).toLocaleString("pt-BR")}%${contra}`;
 }
 
-function patrimonio(tse: Dados | null | undefined): ItemResumo {
+/** `indisponivel`: sem o CPF da Câmara não deu para consultar; dizer "sem declaração" seria falso. */
+function patrimonio(tse: Dados | null | undefined, indisponivel = false): ItemResumo {
 	const total = numero(tse?.patrimonioTotal);
 	const variacao = textoVariacao(numero(tse?.variacaoPatrimonioPercentual), tse?.anoPatrimonioAnterior);
-	const sub = total === null ? "sem declaração no TSE" : `TSE ${tse?.anoEleicao ?? ""}${variacao}`.trim();
+	const semTotal = indisponivel ? "consulta ao TSE indisponível agora" : "sem declaração no TSE";
+	const sub = total === null ? semTotal : `TSE ${tse?.anoEleicao ?? ""}${variacao}`.trim();
 	return { key: "patrimonio", secao: "patrimonio", label: "Patrimônio declarado", valor: total === null ? SEM_DADO : brlCurto(total), sub };
 }
 
@@ -81,7 +83,7 @@ function gabinete(servidores: Dados[] | null | undefined, hoje: Date): ItemResum
 
 export function resumoDoPerfil(data: Dados | null | undefined, hoje: Date = new Date()): ItemResumo[] {
 	return [
-		patrimonio(data?.tse),
+		patrimonio(data?.tse, Boolean(data?.tse_indisponivel)),
 		cota(data?.cota),
 		projetos(data),
 		contagem("votos", "votos", "Votações", data?.votos, "votos", CORTE_ETL.votos),

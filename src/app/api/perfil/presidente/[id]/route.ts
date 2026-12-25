@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { checkRateLimit } from "@/lib/api-rate-limit";
+import { cacheSeCompleta } from "@/lib/cache-cdn";
 
 import presidentesTse from "@/services/integrations/data/presidentes.json";
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -142,7 +143,7 @@ export async function GET(
 				eleicao: tseData.anoEleicao,
 			} : null,
 			cpgf: cpgfData,
-		});
+		}, { headers: cacheSeCompleta(cpgfData.countTotal > 0) });
 
 	} catch (error: any) {
 		console.error("[PERFIL_API] Erro ao carregar perfil:", error);
