@@ -53,6 +53,7 @@ interface Despesa {
 }
 
 import { VISION_MODELS } from '../../src/services/ai/ai-models-config';
+import { problemaDaCargaCmrj } from './cmrj-resultado';
 
 // ─── L1: Groq Vision ─────────────────────────────────────────────────────────
 async function ocrViaGroq(imageBase64: string, context: string): Promise<Despesa[] | null> {
@@ -388,11 +389,8 @@ async function salvarDespesas(despesas: Despesa[]): Promise<void> {
             ignoreDuplicates: true
         });
 
-    if (error) {
-        console.error('❌ Erro ao salvar no Supabase:', error.message);
-    } else {
-        console.log(`  💾 ${despesas.length} despesa(s) salva(s) no Supabase`);
-    }
+    if (error) throw new Error(`Erro ao salvar no Supabase: ${error.message}`);
+    console.log(`  💾 ${despesas.length} despesa(s) salva(s) no Supabase`);
 }
 
 function identificarVereadorMatch(cols: any[], vereadores: any[]) {
@@ -512,10 +510,11 @@ async function processarLinkArquivoCmrj(page: Page, fileLink: { href: string; te
     return despesasPdf.length;
 }
 
-async function processarCategoriaCmrj(browser: Browser, categoria: string, vereadores: any[]): Promise<number> {
+async function processarCategoriaCmrj(browser: Browser, categoria: string, vereadores: any[]): Promise<{ total: number; comErro: boolean }> {
     console.log(`\n📂 Categoria: ${categoria}`);
     const page: Page = await browser.newPage();
     let total = 0;
+    let comErro = false;
 
     try {
         const catUrl = `${BASE_URL}/${categoria}`;
@@ -529,11 +528,12 @@ async function processarCategoriaCmrj(browser: Browser, categoria: string, verea
             total += await processarLinkArquivoCmrj(page, fileLink, categoria, vereadores);
         }
     } catch (err: any) {
+        comErro = true;
         console.error(`  ❌ Erro na categoria ${categoria}:`, err.message);
     } finally {
         await page.close();
     }
-    return total;
+    return { total, comErro };
 }
 
 // ─── MAIN ─────────────────────────────────────────────────────────────────────
@@ -558,14 +558,20 @@ async function main() {
     });
 
     let totalDespesas = 0;
+    const categoriasComErro: string[] = [];
 
     try {
         for (const categoria of CATEGORIAS_COTA) {
-            totalDespesas += await processarCategoriaCmrj(browser, categoria, vereadores);
+            const { total, comErro } = await processarCategoriaCmrj(browser, categoria, vereadores);
+            totalDespesas += total;
+            if (comErro) categoriasComErro.push(categoria);
         }
     } finally {
         await browser.close();
     }
+
+    const problema = problemaDaCargaCmrj(totalDespesas, categoriasComErro);
+    if (problema) throw new Error(problema);
 
     console.log(`\n✅ ETL concluído. Total: ${totalDespesas} despesa(s) processada(s) em ${new Date().toISOString()}`);
 }

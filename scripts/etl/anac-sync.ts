@@ -32,7 +32,8 @@ async function downloadData() {
         // Usa curl nativo que suporta TLS e redirecionamentos
         // curl é disponível nativamente no Linux (CI) e Windows 10+
         const curlCmd = process.platform === 'win32' ? 'curl.exe' : 'curl';
-        execSync(`${curlCmd} -f -s -L -o "${CSV_PATH}" "${URL_ANAC}"`, { stdio: 'inherit' });
+        // Uma queda do site da ANAC não pode custar o mês inteiro: a carga só roda no dia 20.
+        execSync(`${curlCmd} -f -sS -L --connect-timeout 45 --max-time 600 --retry 5 --retry-delay 30 --retry-all-errors -o "${CSV_PATH}" "${URL_ANAC}"`, { stdio: 'inherit' });
         console.log(`[ANAC] Download concluído: ${CSV_PATH}`);
         return true;
     } catch (e) {
