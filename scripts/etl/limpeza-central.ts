@@ -5,8 +5,9 @@
  *
  * Auditoria de 08/10/2026 (nota 28 do Obsidian):
  *  - já se limpam sozinhas: pesquisas (30 dias, aqui), pncp_contratos_cache (30 dias, a cada
- *    gravação e aqui), e as bases que o ETL apaga e regrava inteiras (cgu_sancoes_cache,
- *    cpgf_despesas_cache, spu_imoveis, cmrj_servidores, emendas_pix por ano);
+ *    gravação e aqui), as bases que o ETL apaga e regrava inteiras (cgu_sancoes_cache,
+ *    spu_imoveis, cmrj_servidores, emendas_pix por ano) e cpgf_despesas_cache (o ETL remove o
+ *    que saiu do Portal);
  *  - cresciam sem limite: ceap_despesas_cache (o ETL vai de 2024 até o ano atual e nunca
  *    descartava anos → agora janela de 4 anos), tse_doadores_cache (aposentada) e
  *    tse_bens_historico (acumula eleições → agora 8 anos).

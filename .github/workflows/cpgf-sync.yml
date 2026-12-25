@@ -4,6 +4,15 @@ on:
   schedule:
     - cron: '0 3 1 * *' # Todo dia 1 do mês às 03:00 UTC
   workflow_dispatch: # Permite disparo manual pelo painel do GitHub
+    inputs:
+      simular:
+        description: So ler e comparar com a base, sem gravar nada
+        type: boolean
+        default: false
+
+concurrency:
+  group: cpgf-sync
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -11,6 +20,7 @@ permissions:
 jobs:
   sync-cpgf:
     runs-on: ubuntu-latest
+    timeout-minutes: 180 # Sao cerca de 3.400 paginas: leva por volta de 75 minutos
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
@@ -28,4 +38,5 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           TRANSPARENCIA_API_KEY: ${{ secrets.TRANSPARENCIA_API_KEY }}
-        run: npx tsx scripts/etl/cpgf-sync.ts
+          SIMULAR: ${{ inputs.simular && '--simular' || '' }}
+        run: npx tsx scripts/etl/cpgf-sync.ts $SIMULAR
