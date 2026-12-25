@@ -23,6 +23,13 @@ describe("cargas não regravam o que não mudou", () => {
 		expect(ler("src/app/api/perfil/deputado/[id]/route.ts")).toContain('{ onConflict: "id_deputado,id_proposicao", ignoreDuplicates: true }');
 	});
 
+	it("cota (Câmara e Senado): grava só a diferença, sem apagar o ano", () => {
+		for (const arquivo of ["scripts/etl/ceap-sync.ts", "scripts/etl/ceap-senado-sync.ts"]) {
+			expect(ler(arquivo)).toContain("gravarDiferenca(client,");
+			expect(ler(arquivo)).not.toContain(".delete()");
+		}
+	});
+
 	it("TSE: eleitos e bens gravam só o que mudou; contas só inserem o que falta", () => {
 		expect(ler("scripts/etl/tse-eleitos-sync.ts")).toContain("linhasQueMudaram(linhas, naBase)");
 		expect(ler("scripts/etl/tse-bens-sync.ts")).toContain("bensQueMudaram(linhas, naBase)");

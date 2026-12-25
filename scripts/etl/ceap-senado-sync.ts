@@ -6,13 +6,12 @@ import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
+import { anosDaCarga, gravarDiferenca } from './ceap-diferenca';
 
 // CSV oficial (UTF-8, delimitador ";", cabeçalho na 1ª linha):
 // ID;TIPO_DOCUMENTO;ANO;MÊS;COD_SENADOR;NOME_SENADOR;TIPO_DESPESA;CPF_CNPJ_FORNECEDOR;
 // NOME_FORNECEDOR;DOCUMENTO;DATA;DETALHAMENTO;VALOR_REEMBOLSADO
 
-const ANO_INICIO = 2024; // = ANO_INICIO_CEAP (src/lib/investigacao/cota.ts)
-const BATCH_SIZE = 1000;
 /** Abaixo disso o CSV é considerado inválido e o cache existente é preservado. */
 const MINIMO_REGISTROS_ANO_ANTERIOR = 5_000;
 const MINIMO_REGISTROS_ANO_ATUAL = 500;
@@ -97,22 +96,6 @@ export function baixarCsv(ano: number, diretorio: string): string {
 	return destino;
 }
 
-async function limparAno(client: ClienteSenado, ano: number): Promise<void> {
-	const { error } = await client.from('ceap_despesas_cache').delete().eq('ano', ano).eq('casa', 'SENADO');
-	if (error) throw new Error(`Falha ao limpar cache do Senado ${ano}: ${error.message}`);
-}
-
-async function inserirEmLotes(client: ClienteSenado, despesas: DespesaSenado[]): Promise<number> {
-	let inseridas = 0;
-	for (let i = 0; i < despesas.length; i += BATCH_SIZE) {
-		const lote = despesas.slice(i, i + BATCH_SIZE);
-		const { error } = await client.from('ceap_despesas_cache').insert(lote);
-		if (error) throw new Error(`Falha ao inserir lote do Senado: ${error.message}`);
-		inseridas += lote.length;
-	}
-	return inseridas;
-}
-
 /** Valida ANTES de apagar: um CSV ruim nunca esvazia o cache. */
 export async function runForYear(
 	ano: number,
@@ -130,10 +113,9 @@ export async function runForYear(
 			console.log(`[SENADO SYNC] (dry-run) ${ano}: ${despesas.length} registros válidos.`);
 			return { success: true, count: despesas.length };
 		}
-		await limparAno(client, ano);
-		const count = await inserirEmLotes(client, despesas);
-		console.log(`[SENADO SYNC] ${ano}: ${count} registros inseridos.`);
-		return { success: true, count };
+		const { mantidas, removidas, inseridas } = await gravarDiferenca(client, 'SENADO', ano, despesas);
+		console.log(`[SENADO SYNC] ${ano}: ${mantidas} sem mudança, ${inseridas} inseridas, ${removidas} removidas.`);
+		return { success: true, count: mantidas + inseridas };
 	} catch (error) {
 		console.error(`[SENADO SYNC] Falha em ${ano}:`, error instanceof Error ? error.message : error);
 		return { success: false, count: 0 };
@@ -157,8 +139,7 @@ async function main() {
 	const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 	const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
 	if (!url || !key) throw new Error('Faltando NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY.');
-	// Mesma cobertura do cache da Câmara: de 2024 até o ano atual (ver ANO_INICIO_CEAP em lib/investigacao/cota).
-	const anos = Array.from({ length: new Date().getFullYear() - ANO_INICIO + 1 }, (_, i) => ANO_INICIO + i);
+	const anos = anosDaCarga(new Date(), process.argv.includes('--todos'));
 	await runSync(createClient(url, key, { auth: { autoRefreshToken: false, persistSession: false } }), anos, dryRun);
 	console.log('[SENADO SYNC] Sincronização finalizada.');
 }

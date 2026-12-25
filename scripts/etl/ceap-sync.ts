@@ -6,25 +6,13 @@ import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
+import { anosDaCarga, type DespesaCota, gravarDiferenca } from './ceap-diferenca';
 
-const BATCH_SIZE = 1000;
-const DELETE_BATCH_SIZE = 500;
 const MIN_REGISTROS_POR_ANO: Record<number, number> = { 2024: 100_000, 2025: 50_000 };
 const DOWNLOAD_DELAYS_MS = [15_000, 45_000, 90_000];
 type ResultadoAno = { success: boolean; count: number };
 type ClienteCeap = Pick<SupabaseClient, 'from' | 'rpc'>;
 type RegistroCsv = Record<string, string>;
-type Despesa = {
-	id_deputado: number;
-	casa: string;
-	ano: number;
-	cnpj_cpf_fornecedor: string | null;
-	nome_fornecedor: string;
-	tipo_despesa: string;
-	valor_documento: number;
-	data_documento: string | null;
-	url_documento: string | null;
-};
 
 function minimoRegistros(ano: number): number {
 	return ano < new Date().getFullYear() ? (MIN_REGISTROS_POR_ANO[ano] ?? 10_000) : 1_000;
@@ -99,7 +87,7 @@ function validarAnoEValor(recordYear: number, ano: number, valor: number | null)
 	}
 }
 
-function parseRegistroCeap(record: RegistroCsv, ano: number): Despesa | null {
+function parseRegistroCeap(record: RegistroCsv, ano: number): DespesaCota | null {
 	const id = extrairCadastroId(record);
 	if (id === null) return null;
 
@@ -120,7 +108,7 @@ function parseRegistroCeap(record: RegistroCsv, ano: number): Despesa | null {
 }
 
 /** Notas válidas do CSV oficial da Câmara (também usada pela cota agrupada, ceap-fornecedores-sync.ts). */
-export async function* lerRegistros(csvPath: string, ano: number): AsyncGenerator<Despesa> {
+export async function* lerRegistros(csvPath: string, ano: number): AsyncGenerator<DespesaCota> {
 	const input = fs.createReadStream(csvPath, 'utf8');
 	const parser = parse({
 		bom: true,
@@ -160,40 +148,6 @@ export async function validarCsv(csvPath: string, ano: number, minimo = minimoRe
 	return count;
 }
 
-export async function limparAno(client: ClienteCeap, ano: number): Promise<void> {
-	let ultimoIdRemovido = BigInt(0);
-	let total = 0;
-	while (true) {
-		// Limitar DELETE diretamente não é suportado por todas as versões do PostgREST.
-		// Seleciona uma faixa curta da PK para manter cada transação abaixo do timeout.
-		const { data, error: readError } = await client.from('ceap_despesas_cache')
-			.select('id').eq('ano', ano).eq('casa', 'CAMARA')
-			.order('id', { ascending: true }).limit(DELETE_BATCH_SIZE);
-		if (readError) throw new Error(`Falha ao listar cache de ${ano}: ${readError.message}`);
-		if (!Array.isArray(data)) throw new Error(`Resposta inválida ao listar cache de ${ano}.`);
-		if (data.length === 0) break;
-		const ids = data.map(({ id }: { id: number | string }) => {
-			if ((typeof id === 'number' && !Number.isSafeInteger(id)) || !/^[1-9]\d*$/.test(String(id))) {
-				throw new Error(`ID inválido no cache de ${ano}.`);
-			}
-			return BigInt(id);
-		});
-		if (ids[0] <= ultimoIdRemovido || ids.some((id, index) => index > 0 && id <= ids[index - 1])) {
-			throw new Error(`Limpeza de ${ano} sem progresso ou IDs fora de ordem; inserção interrompida.`);
-		}
-		const primeiroId = ids[0].toString();
-		const ultimoId = ids[ids.length - 1].toString();
-		// Repete ano/casa na exclusão para preservar Senado e outros anos nas lacunas da PK.
-		const { error: deleteError } = await client.from('ceap_despesas_cache').delete()
-			.eq('ano', ano).eq('casa', 'CAMARA').gte('id', primeiroId).lte('id', ultimoId);
-		if (deleteError) throw new Error(`Falha ao limpar lote de ${ano}: ${deleteError.message}`);
-		ultimoIdRemovido = ids[ids.length - 1];
-		total += ids.length;
-		if (total % 10_000 === 0) console.log(`[CEAP SYNC] ${ano}: ${total} registros antigos removidos.`);
-	}
-	console.log(`[CEAP SYNC] Limpeza de ${ano} concluída: ${total} registros removidos.`);
-}
-
 export async function runForYear(
 	ano: number,
 	client: ClienteCeap,
@@ -201,31 +155,19 @@ export async function runForYear(
 	minimo = minimoRegistros(ano),
 ): Promise<ResultadoAno> {
 	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'poligrafo-ceap-'));
-	let count = 0;
 	try {
 		const csvPath = await download(ano, directory);
-		// Duas passagens em stream: valida integralmente ANTES de apagar, sem reter o CSV na RAM.
+		// Valida o arquivo inteiro antes de ler ou gravar na base.
 		const esperado = await validarCsv(csvPath, ano, minimo);
-		console.log(`[CEAP SYNC] CSV ${ano} validado: ${esperado} registros. Substituindo cache da Câmara...`);
-		await limparAno(client, ano);
-		let batch: Despesa[] = [];
-		const insert = async () => {
-			const { error } = await client.from('ceap_despesas_cache').insert(batch);
-			if (error) throw new Error(`Falha ao inserir lote de ${ano}: ${error.message}`);
-			count += batch.length;
-			batch = [];
-		};
-		for await (const record of lerRegistros(csvPath, ano)) {
-			batch.push(record);
-			if (batch.length === BATCH_SIZE) await insert();
-		}
-		if (batch.length) await insert();
-		if (count !== esperado) throw new Error(`Contagem inserida ${count} difere do CSV validado ${esperado}.`);
-		console.log(`[CEAP SYNC] ${ano}: ${count} registros inseridos.`);
+		console.log(`[CEAP SYNC] CSV ${ano} validado: ${esperado} registros. Comparando com a base...`);
+		const { mantidas, removidas, inseridas } = await gravarDiferenca(client, 'CAMARA', ano, lerRegistros(csvPath, ano));
+		const count = mantidas + inseridas;
+		if (count !== esperado) throw new Error(`Contagem gravada ${count} difere do CSV validado ${esperado}.`);
+		console.log(`[CEAP SYNC] ${ano}: ${mantidas} sem mudança, ${inseridas} inseridas, ${removidas} removidas.`);
 		return { success: true, count };
 	} catch (error) {
-		console.error(`[CEAP SYNC] Falha em ${ano}, ${count} registros inseridos:`, error instanceof Error ? error.message : error);
-		return { success: false, count };
+		console.error(`[CEAP SYNC] Falha em ${ano}:`, error instanceof Error ? error.message : error);
+		return { success: false, count: 0 };
 	} finally {
 		fs.rmSync(directory, { recursive: true, force: true });
 	}
@@ -233,7 +175,7 @@ export async function runForYear(
 
 export async function runSync(
 	client: ClienteCeap,
-	anos = Array.from({ length: new Date().getFullYear() - 2023 }, (_, i) => 2024 + i),
+	anos = anosDaCarga(),
 	processYear = runForYear,
 ): Promise<void> {
 	let falhas = 0;
@@ -254,7 +196,7 @@ async function main() {
 	const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 	const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
 	if (!url || !key) throw new Error('Faltando NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY.');
-	await runSync(createClient(url, key, { auth: { autoRefreshToken: false, persistSession: false } }));
+	await runSync(createClient(url, key, { auth: { autoRefreshToken: false, persistSession: false } }), anosDaCarga(new Date(), process.argv.includes('--todos')));
 }
 
 // Importar funções nos testes não carrega credenciais nem executa o ETL.

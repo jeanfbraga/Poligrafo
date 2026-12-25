@@ -4,21 +4,31 @@ on:
   schedule:
     - cron: '0 7 */3 * *' # Run every 3 days at 7 AM UTC (04:00 BRT - apos manutencao noturna da Camara)
   workflow_dispatch: # Allow manual trigger
+    inputs:
+      todos:
+        description: Conferir todos os anos da janela, e nao so o atual e o anterior
+        type: boolean
+        default: false
 
 concurrency:
   group: ceap-sync
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
+# Sem preflight: ele testava a API (dadosabertos.camara.leg.br), que esta carga nao usa. Em
+# 19 e 22/12/2026 a carga desistiu por isso com os arquivos (www.camara.leg.br) no ar.
+# A Camara recusa alguns runners do GitHub; repetir em outro e seguro porque a carga so grava
+# a diferenca e continua de onde parou.
 jobs:
   sync:
     runs-on: ubuntu-latest
     timeout-minutes: 90 # Downloads com retry e carga de todos os anos
-    permissions:
-      contents: read
+    outputs:
+      falhou: ${{ steps.carga.outcome == 'failure' }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -26,36 +36,38 @@ jobs:
           node-version: '24'
           cache: 'npm'
 
-      - name: Verificar conexao com a Camara (Preflight)
-        id: preflight
-        continue-on-error: true
-        run: node scripts/etl/camara-preflight.mjs
-
-      - name: Aguardar recuperacao de rede da Camara
-        if: steps.preflight.outcome == 'failure' && steps.preflight.outputs.retryable == 'true'
-        run: |
-          echo "[PREFLIGHT] Falha temporária de rede detectada com a Câmara. Aguardando 5 minutos antes da re-tentativa..."
-          sleep 300
-
-      - name: Segunda verificacao de conexao (Preflight Retry)
-        if: steps.preflight.outcome == 'failure' && steps.preflight.outputs.retryable == 'true'
-        id: preflight_retry
-        continue-on-error: true
-        run: node scripts/etl/camara-preflight.mjs
-
-      - name: Reprovar execucao se a Camara permanecer inacessivel
-        if: steps.preflight.outcome == 'failure' && steps.preflight_retry.outcome != 'success'
-        run: |
-          echo "::error::Preflight da Câmara falhou. A API dos Dados Abertos da Câmara está inacessível."
-          exit 1
-
       - name: Install dependencies
-        if: steps.preflight.outcome == 'success' || steps.preflight_retry.outcome == 'success'
         run: npm ci
 
       - name: Run CEAP Sync
-        if: steps.preflight.outcome == 'success' || steps.preflight_retry.outcome == 'success'
+        id: carga
+        continue-on-error: true
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: npx tsx scripts/etl/ceap-sync.ts
+          TODOS: ${{ inputs.todos && '--todos' || '' }}
+        run: npx tsx scripts/etl/ceap-sync.ts $TODOS
+
+  outro-runner:
+    needs: sync
+    if: needs.sync.outputs.falhou == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run CEAP Sync em outro runner
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TODOS: ${{ inputs.todos && '--todos' || '' }}
+        run: npx tsx scripts/etl/ceap-sync.ts $TODOS
