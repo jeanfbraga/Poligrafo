@@ -11,6 +11,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ANO_INICIO_CEAP } from '../../src/lib/investigacao/cota';
+import { ConferenciaDaCota } from './ceap-conferencia';
 
 export interface DespesaCota {
 	id_deputado: number;
@@ -70,9 +71,17 @@ function chave(d: Comparavel): string {
 	]);
 }
 
-/** Ids da base por conteúdo. Lê até a página vazia: página curta não prova que acabou. */
-async function lerBase(client: ClienteCota, casa: string, ano: number): Promise<Map<string, number[]>> {
+interface BaseDoAno {
+	/** Ids por conteúdo. */
+	ids: Map<string, number[]>;
+	/** Linhas por tipo de despesa. */
+	categorias: Map<string, number>;
+}
+
+/** Lê até a página vazia: página curta não prova que acabou. */
+async function lerBase(client: ClienteCota, casa: string, ano: number): Promise<BaseDoAno> {
 	const base = new Map<string, number[]>();
+	const categorias = new Map<string, number>();
 	let ultimoId = 0;
 	while (true) {
 		const { data, error } = await client.from(TABELA)
@@ -80,7 +89,7 @@ async function lerBase(client: ClienteCota, casa: string, ano: number): Promise<
 			.order('id', { ascending: true }).limit(LOTE_LEITURA);
 		if (error) throw new Error(`Falha ao ler a base (${casa} ${ano}): ${error.message}`);
 		if (!Array.isArray(data)) throw new Error(`Resposta inválida ao ler a base (${casa} ${ano}).`);
-		if (data.length === 0) return base;
+		if (data.length === 0) return { ids: base, categorias };
 		for (const linha of data as unknown as LinhaDaBase[]) {
 			if (!Number.isSafeInteger(linha.id) || linha.id <= ultimoId) {
 				throw new Error(`Leitura da base (${casa} ${ano}) sem progresso ou com ids fora de ordem.`);
@@ -90,6 +99,7 @@ async function lerBase(client: ClienteCota, casa: string, ano: number): Promise<
 			const ids = base.get(k);
 			if (ids) ids.push(linha.id);
 			else base.set(k, [linha.id]);
+			categorias.set(linha.tipo_despesa, (categorias.get(linha.tipo_despesa) ?? 0) + 1);
 		}
 	}
 }
@@ -100,7 +110,8 @@ async function emLotes<T>(itens: T[], tamanho: number, gravar: (lote: T[]) => Pr
 
 /**
  * Deixa o ano da casa igual ao arquivo oficial, sem tocar no que não mudou. `registros` já vem
- * validado por quem chama. Nada é gravado antes de a base e o arquivo serem lidos inteiros.
+ * validado por quem chama. Nada é gravado antes de a base e o arquivo serem lidos inteiros e de
+ * o arquivo passar na conferência de sinal e de categorias (ceap-conferencia.ts).
  * Remove antes de inserir: se parar no meio, falta nota em vez de sobrar gasto em dobro. A
  * próxima execução completa o que faltou.
  */
@@ -110,10 +121,12 @@ export async function gravarDiferenca(
 	ano: number,
 	registros: AsyncIterable<DespesaCota> | Iterable<DespesaCota>,
 ): Promise<ResultadoDiferenca> {
-	const base = await lerBase(client, casa, ano);
+	const { ids: base, categorias } = await lerBase(client, casa, ano);
+	const conferencia = new ConferenciaDaCota();
 	const novas: DespesaCota[] = [];
 	let mantidas = 0;
 	for await (const registro of registros) {
+		conferencia.contar(registro.valor_documento, registro.tipo_despesa);
 		const ids = base.get(chave(registro));
 		if (ids?.length) {
 			ids.pop();
@@ -122,6 +135,8 @@ export async function gravarDiferenca(
 			novas.push(registro);
 		}
 	}
+	conferencia.exigirSinal();
+	conferencia.exigirCategorias(categorias);
 	const sobras = [...base.values()].flat();
 
 	await emLotes(sobras, LOTE_EXCLUSAO, async (ids) => {

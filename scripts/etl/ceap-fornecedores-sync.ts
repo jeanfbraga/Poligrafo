@@ -22,6 +22,7 @@ import { pathToFileURL } from "node:url";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import dotenv from "dotenv";
 import { credenciaisBancoPerfil } from "./banco-perfil";
+import { ConferenciaDaCota, MIN_LINHAS_DA_CATEGORIA } from "./ceap-conferencia";
 import { downloadAndExtractForYear, lerRegistros } from "./ceap-sync";
 import { baixarCsv, despesasDoCsv } from "./ceap-senado-sync";
 
@@ -81,8 +82,11 @@ export class AgrupadorDaCota {
 	private readonly grupos = new Map<string, LinhaAgrupada>();
 	/** Notas sem CNPJ/CPF válido (ficam fora). */
 	semDocumento = 0;
+	/** Conta todas as notas, inclusive as sem documento. */
+	readonly conferencia = new ConferenciaDaCota();
 
 	adicionar(n: NotaCota): void {
+		this.conferencia.contar(n.valor, n.tipo_despesa);
 		const documento = documentoValido(n.documento);
 		if (!documento) {
 			this.semDocumento++;
@@ -133,6 +137,17 @@ export const LEITORES: Record<Casa, Leitor> = { CAMARA: lerCamara, SENADO: lerSe
 
 type ClientePerfil = Pick<SupabaseClient, "from">;
 
+/** Categoria que a base tem e o arquivo não traz é arquivo incompleto: gravar apagaria esses gastos. */
+async function exigirCategoriasDaBase(cliente: ClientePerfil, casa: Casa, ano: number, categorias: Set<string>): Promise<void> {
+	const lista = [...categorias].map((c) => `"${c.replace(/["\\]/g, "\\$&")}"`).join(",");
+	const { count, error } = await cliente.from("ceap_fornecedores_ano")
+		.select("tipo_despesa", { count: "exact", head: true }).eq("casa", casa).eq("ano", ano).not("tipo_despesa", "in", `(${lista})`);
+	if (error) throw new Error(`Falha ao conferir as categorias de ${casa} ${ano}: ${error.message}`);
+	if ((count ?? 0) >= MIN_LINHAS_DA_CATEGORIA) {
+		throw new Error(`${count} grupos da base são de categorias ausentes no arquivo; base existente preservada`);
+	}
+}
+
 async function gravarAno(cliente: ClientePerfil, casa: Casa, ano: number, linhas: LinhaAgrupada[]): Promise<void> {
 	const { error: erroApagar } = await cliente.from("ceap_fornecedores_ano").delete().eq("casa", casa).eq("ano", ano);
 	if (erroApagar) throw new Error(`Falha ao apagar ${casa} ${ano}: ${erroApagar.message}`);
@@ -160,7 +175,11 @@ export async function processarAno(casa: Casa, ano: number, opcoes: { cliente?: 
 		const linhas = agrupador.linhas();
 		const minimo = minimoDeLinhas(casa, ano, opcoes.agora);
 		if (linhas.length < minimo) throw new Error(`${linhas.length} grupos (< ${minimo}); base existente preservada`);
-		if (opcoes.gravar && opcoes.cliente) await gravarAno(opcoes.cliente, casa, ano, linhas);
+		agrupador.conferencia.exigirSinal();
+		if (opcoes.gravar && opcoes.cliente) {
+			await exigirCategoriasDaBase(opcoes.cliente, casa, ano, agrupador.conferencia.categorias);
+			await gravarAno(opcoes.cliente, casa, ano, linhas);
+		}
 		return { casa, ano, linhas: linhas.length, semDocumento: agrupador.semDocumento, gravado: Boolean(opcoes.gravar && opcoes.cliente) };
 	} catch (erro) {
 		return { casa, ano, linhas: 0, semDocumento: 0, gravado: false, erro: (erro as Error)?.message ?? String(erro) };

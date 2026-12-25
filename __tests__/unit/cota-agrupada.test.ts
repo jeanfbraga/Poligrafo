@@ -43,8 +43,11 @@ describe("cota agrupada — ETL (parlamentar + ano + fornecedor + tipo)", () => 
 
 	it("grava: apaga o ano da casa e insere em lotes de 1000; arquivo ruim não apaga nada", async () => {
 		const chamadas: string[] = [];
+		const filtros: unknown[][] = [];
+		let deOutrasCategorias = 0;
 		const cliente: any = {
 			from: () => ({
+				select: () => ({ eq: () => ({ eq: () => ({ not: async (...f: unknown[]) => { filtros.push(f); return { count: deOutrasCategorias, error: null }; } }) }) }),
 				delete: () => ({ eq: (_c: string, casa: string) => ({ eq: async (_c2: string, ano: number) => { chamadas.push(`apagar ${casa} ${ano}`); return { error: null }; } }) }),
 				insert: async (lote: unknown[]) => { chamadas.push(`inserir ${lote.length}`); return { error: null }; },
 			}),
@@ -55,7 +58,17 @@ describe("cota agrupada — ETL (parlamentar + ano + fornecedor + tipo)", () => 
 		const r = await processarAno("CAMARA", 2026, { cliente, gravar: true, leitores: { CAMARA: muitas, SENADO: muitas }, agora: new Date("2026-10-08T12:00:00Z") });
 		expect(chamadas).toEqual(["apagar CAMARA 2026", "inserir 1000", "inserir 500"]);
 		expect(linhaDoLog(r)).toBe("[COTA AGRUPADA] CAMARA 2026: 1500 grupos (~0.3 MB); 0 nota(s) sem CNPJ/CPF ficaram fora; gravado.");
+		expect(filtros).toEqual([["tipo_despesa", "in", '("DIVULGAÇÃO DA ATIVIDADE PARLAMENTAR.")']]);
 		chamadas.length = 0;
+		deOutrasCategorias = 1500;
+		const semPassagens = await processarAno("CAMARA", 2026, { cliente, gravar: true, leitores: { CAMARA: muitas, SENADO: muitas }, agora: new Date("2026-10-08T12:00:00Z") });
+		expect(semPassagens).toMatchObject({ gravado: false, erro: expect.stringContaining("categorias ausentes no arquivo") });
+		const invertidas = async (_ano: number, _dir: string, a: AgrupadorDaCota) => {
+			for (let i = 0; i < 1500; i++) a.adicionar(nota({ id_parlamentar: i + 1, valor: -100 }));
+		};
+		const negativo = await processarAno("CAMARA", 2026, { cliente, gravar: true, leitores: { CAMARA: invertidas, SENADO: invertidas }, agora: new Date("2026-10-08T12:00:00Z") });
+		expect(negativo).toMatchObject({ gravado: false, erro: expect.stringContaining("sinal suspeito") });
+		expect(chamadas).toEqual([]);
 		const poucas = async (_ano: number, _dir: string, a: AgrupadorDaCota) => a.adicionar(nota());
 		const ruim = await processarAno("CAMARA", 2025, { cliente, gravar: true, leitores: { CAMARA: poucas, SENADO: poucas }, agora: new Date("2026-10-08T12:00:00Z") });
 		expect(chamadas).toEqual([]);
