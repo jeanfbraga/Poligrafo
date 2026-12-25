@@ -6,6 +6,7 @@ import { fetchCamaraJson as fetchJson, exigirDeputados } from './camara-http';
 import { lerTabelaGabinete } from './gabinete-camara';
 import { fetchWithTimeout } from '../../src/app/api/investigar/tse';
 import { credenciaisBancoPerfil } from './banco-perfil';
+import { legislaturaVigente } from '../../src/lib/janela-mandato';
 
 dotenv.config({ path: path.join(process.cwd(), '.env.local') });
 
@@ -176,8 +177,9 @@ export async function run() {
     console.log("[PERFIL SYNC] Iniciando sincronização de perfil completa...");
 
     try {
-        console.log("[PERFIL SYNC] Buscando lista completa de deputados da 57ª Legislatura...");
-        const depsReq = await fetchJson(`${API_BASE}/deputados?idLegislatura=57&itens=1000`);
+        const legislatura = legislaturaVigente();
+        console.log(`[PERFIL SYNC] Buscando lista completa de deputados da ${legislatura}ª Legislatura...`);
+        const depsReq = await fetchJson(`${API_BASE}/deputados?idLegislatura=${legislatura}&itens=1000`);
         const deputados = exigirDeputados(depsReq);
         console.log(`[PERFIL SYNC] Encontrados ${deputados.length} deputados.`);
 

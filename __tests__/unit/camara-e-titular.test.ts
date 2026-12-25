@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/supabase-perfil", () => ({ supabasePerfilAdmin: {} }));
 
-import { buscarPoliticosCamaraLista } from "../../src/app/api/investigar/scrapers/legislativo";
+import { buscarPoliticosCamaraLista, buscarSenadoresLista } from "../../src/app/api/investigar/scrapers/legislativo";
 import { buscarEleitoDaRef, titularDoCargo } from "../../src/services/integrations/tse/eleitos";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -43,6 +43,24 @@ describe("busca na Câmara por UF", () => {
 		expect(url).toContain("idLegislatura=57");
 		expect(r.map((p) => p.id)).toEqual([1]);
 		expect((await buscarPoliticosCamaraLista("Marcelo", "FEDERAL")).map((p) => p.id)).toEqual([1, 2]);
+	});
+});
+
+describe("legislatura da busca ao vivo", () => {
+	afterEach(() => vi.useRealTimers());
+	it.each([
+		["2027-01-31", 57],
+		["2027-02-01", 58],
+	])("em %s consulta a %sª na Câmara e no Senado", async (dia, legislatura) => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date(`${dia}T12:00:00Z`));
+		const fetchFn = vi.fn(async (_url: unknown) => new Response(JSON.stringify({ dados: [] }), { status: 200 }));
+		vi.stubGlobal("fetch", fetchFn);
+		await buscarPoliticosCamaraLista("Marcelo");
+		await buscarSenadoresLista("Marcelo");
+		const [camara, senado] = fetchFn.mock.calls.map(([url]) => String(url));
+		expect([...camara.matchAll(/idLegislatura=(\d+)/g)].map((m) => Number(m[1]))).toEqual([0, 1, 2, 3].map((i) => legislatura - i));
+		expect(senado).toMatch(new RegExp(`/legislatura/${legislatura}$`));
 	});
 });
 

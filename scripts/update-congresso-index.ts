@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { legislaturaVigente } from '../src/lib/janela-mandato';
 
 interface PoliticoIndex {
     id: string;
@@ -76,7 +77,7 @@ async function idsEmExercicio(): Promise<Set<string>> {
 async function coletarDeputados(): Promise<PoliticoIndex[]> {
     const deputadosList: PoliticoIndex[] = [];
     const urlCamara = (pagina: number) =>
-        `https://dadosabertos.camara.leg.br/api/v2/deputados?idLegislatura=57&ordem=ASC&ordenarPor=nome&itens=100&pagina=${pagina}`;
+        `https://dadosabertos.camara.leg.br/api/v2/deputados?idLegislatura=${legislaturaVigente()}&ordem=ASC&ordenarPor=nome&itens=100&pagina=${pagina}`;
     try {
         const emExercicio = await idsEmExercicio();
         let pagina = 1;
@@ -97,7 +98,7 @@ async function coletarDeputados(): Promise<PoliticoIndex[]> {
             pagina++;
         }
         const fora = deputadosList.filter((d) => !d.emExercicio).length;
-        console.log(`✅ Câmara: ${deputadosList.length} deputados obtidos (legislatura 57 completa; ${fora} fora do exercício).`);
+        console.log(`✅ Câmara: ${deputadosList.length} deputados obtidos (legislatura ${legislaturaVigente()} completa; ${fora} fora do exercício).`);
     } catch (e: any) {
         console.error("❌ Erro fatal ao buscar dados da Câmara:", e.message);
     }

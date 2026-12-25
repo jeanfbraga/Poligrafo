@@ -1,4 +1,11 @@
+import { legislaturaVigente } from "@/lib/janela-mandato";
 import { fetchWithTimeout, normalizeString } from "../tse";
+
+/** A legislatura vigente e as 3 anteriores; muda sozinha na posse (57ª → 58ª em 1º/fev/2027). */
+function filtroLegislaturas(): string {
+	const vigente = legislaturaVigente();
+	return [0, 1, 2, 3].map((i) => `&idLegislatura=${vigente - i}`).join("");
+}
 
 export interface ParlamentarBasico {
 	id: number | string;
@@ -31,7 +38,7 @@ export async function buscarPolitico(
 	query: string,
 ): Promise<ParlamentarBasico | null> {
 	try {
-		const url = `https://dadosabertos.camara.leg.br/api/v2/deputados?${query}&idLegislatura=57&idLegislatura=56&idLegislatura=55&idLegislatura=54`;
+		const url = `https://dadosabertos.camara.leg.br/api/v2/deputados?${query}${filtroLegislaturas()}`;
 		const response = await fetchWithTimeout(url, { timeout: 15000 });
 		if (!response.ok) return null;
 		const json = await response.json();
@@ -88,7 +95,7 @@ function extrairDadosSenador(match: any, supabaseUrl: string): ParlamentarBasico
 		uri: match.IdentificacaoParlamentar.UrlPaginaParlamentar,
 		nome: match.IdentificacaoParlamentar.NomeParlamentar,
 		uf,
-		idLegislatura: 57,
+		idLegislatura: legislaturaVigente(),
 		casa: "SENADO",
 		urlFoto: `${supabaseUrl}/storage/v1/object/public/fotos-politicos/${cod}.jpg`,
 		urlFotoFallback: match.IdentificacaoParlamentar.UrlFotoParlamentar || `https://www.senado.leg.br/senadores/img/fotos-oficiais/senador${cod}.jpg`,
@@ -101,7 +108,7 @@ export async function buscarSenador(
 ): Promise<ParlamentarBasico | null> {
 	try {
 		const termoBusca = normalizeString(query);
-		const url = `https://legis.senado.leg.br/dadosabertos/senador/lista/legislatura/57`;
+		const url = `https://legis.senado.leg.br/dadosabertos/senador/lista/legislatura/${legislaturaVigente()}`;
 		const res = await fetchWithTimeout(url, {
 			timeout: 4500,
 			headers: { Accept: "application/json" },
@@ -147,7 +154,7 @@ export async function buscarPoliticosCamaraLista(
 	ufScope?: string | null,
 ): Promise<ParlamentarBasico[]> {
 	try {
-		const url = `https://dadosabertos.camara.leg.br/api/v2/deputados?nome=${encodeURIComponent(nome)}&idLegislatura=57&idLegislatura=56&idLegislatura=55&idLegislatura=54&ordem=ASC&ordenarPor=nome`;
+		const url = `https://dadosabertos.camara.leg.br/api/v2/deputados?nome=${encodeURIComponent(nome)}${filtroLegislaturas()}&ordem=ASC&ordenarPor=nome`;
 		const response = await fetchWithTimeout(url, {
 			timeout: 10000,
 			headers: {
@@ -194,7 +201,7 @@ export async function buscarSenadoresLista(
 ): Promise<ParlamentarBasico[]> {
 	try {
 		const termoBusca = normalizeString(nome);
-		const url = `https://legis.senado.leg.br/dadosabertos/senador/lista/legislatura/57`;
+		const url = `https://legis.senado.leg.br/dadosabertos/senador/lista/legislatura/${legislaturaVigente()}`;
 		const res = await fetchWithTimeout(url, {
 			timeout: 4500,
 			headers: { Accept: "application/json" },
