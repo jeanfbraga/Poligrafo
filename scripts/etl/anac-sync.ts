@@ -1,26 +1,27 @@
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
 import { execSync } from 'child_process';
 import { parse } from 'csv-parse';
 import os from 'os';
-
-dotenv.config({ path: '.env.local' });
-
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-
-if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-    console.error("Faltam variáveis de ambiente do Supabase.");
-    process.exit(1);
-}
-
-const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+import { pathToFileURL } from 'url';
 
 const URL_ANAC = 'https://sistemas.anac.gov.br/dadosabertos/Aeronaves/RAB/dados_aeronaves.csv';
 const TEMP_DIR = path.join(os.tmpdir(), 'politgrafo-etl-anac');
 const CSV_PATH = path.join(TEMP_DIR, 'dados_aeronaves.csv');
+const TAMANHO_DO_LOTE = 500;
+/** O registro tem cerca de 30 mil aeronaves com proprietário. Muito menos que isso é arquivo ruim. */
+const MINIMO_DE_AERONAVES = 20_000;
+
+export interface Aeronave {
+    prefixo: string;
+    proprietario_documento: string;
+    proprietario_nome: string;
+    modelo: string;
+    fabricante: string;
+    situacao: 'REGULAR' | 'CANCELADA';
+}
 
 async function downloadData() {
     if (!fs.existsSync(TEMP_DIR)) {
@@ -55,7 +56,7 @@ function extrairProprietario(propsRaw: string): { documento: string; nome: strin
     }
 }
 
-function mapearLinhaAnac(row: any) {
+export function mapearLinhaAnac(row: any): Aeronave | null {
     const prefixo = row['MARCAS'];
     const propsRaw = row['PROPRIETARIOS'];
     if (!prefixo || !propsRaw) return null;
@@ -76,93 +77,75 @@ function mapearLinhaAnac(row: any) {
     };
 }
 
-async function salvarLoteAnac(lote: any[]): Promise<number> {
-    const { error } = await supabase
-        .from('anac_rab')
-        .upsert(lote, { onConflict: 'prefixo', ignoreDuplicates: false });
-    if (error) {
-        console.error('[ANAC] Erro no lote:', error.message);
-        return 0;
+/**
+ * Uma linha por prefixo. O arquivo repete prefixos, e o Postgres recusa o LOTE INTEIRO quando a
+ * mesma chave aparece duas vezes nele: em 25/12/2026 foram 28 lotes perdidos (14 mil aeronaves)
+ * numa execução verde. Fica o registro regular; empate, o último do arquivo.
+ */
+export function semPrefixoRepetido(aeronaves: Aeronave[]): Aeronave[] {
+    const porPrefixo = new Map<string, Aeronave>();
+    for (const nova of aeronaves) {
+        const atual = porPrefixo.get(nova.prefixo);
+        if (atual?.situacao === 'REGULAR' && nova.situacao === 'CANCELADA') continue;
+        porPrefixo.set(nova.prefixo, nova);
     }
-    return lote.length;
+    return [...porPrefixo.values()];
 }
 
-async function processData() {
-    console.log(`[ANAC] Processando CSV...`);
-    
-    const BATCH_SIZE = 500;
-    let batch: any[] = [];
-    let totalInseridos = 0;
+/** Grava em lotes. Qualquer lote recusado reprova a carga. */
+export async function salvarAeronaves(client: Pick<SupabaseClient, 'from'>, aeronaves: Aeronave[], minimo = MINIMO_DE_AERONAVES): Promise<number> {
+    const unicas = semPrefixoRepetido(aeronaves);
+    if (unicas.length < minimo) throw new Error(`Arquivo com ${unicas.length} aeronaves (< ${minimo}). Base preservada.`);
+    let falhas = 0;
+    for (let i = 0; i < unicas.length; i += TAMANHO_DO_LOTE) {
+        const { error } = await client
+            .from('anac_rab')
+            .upsert(unicas.slice(i, i + TAMANHO_DO_LOTE), { onConflict: 'prefixo', ignoreDuplicates: false });
+        if (!error) continue;
+        falhas++;
+        console.error(`[ANAC] Erro no lote ${i / TAMANHO_DO_LOTE + 1}:`, error.message);
+    }
+    if (falhas) throw new Error(`${falhas} lote(s) não foram gravados.`);
+    console.log(`[ANAC] ${unicas.length} aeronaves gravadas (${aeronaves.length - unicas.length} linhas com prefixo repetido no arquivo).`);
+    return unicas.length;
+}
 
-    return new Promise<void>((resolve, reject) => {
-        const parser = parse({
-            delimiter: ';',
-            columns: true,
-            skip_empty_lines: true,
-            relax_quotes: true,
-            relax_column_count: true,
-            bom: true,
-            from_line: 2
-        });
-
-        const stream = fs.createReadStream(CSV_PATH, { encoding: 'utf8' }).pipe(parser);
-
-        let rowCount = 0;
-        stream.on('data', async (row) => {
-            if (rowCount === 0) { console.log('DEBUG ROW:', Object.keys(row)); }
-            rowCount++;
-            try {
-                const item = mapearLinhaAnac(row);
-                if (!item) return;
-
-                batch.push(item);
-
-                if (batch.length >= BATCH_SIZE) {
-                    stream.pause();
-                    const currentBatch = [...batch];
-                    batch = [];
-                    totalInseridos += await salvarLoteAnac(currentBatch);
-                    stream.resume();
-                }
-            } catch {
-                // Ignore single row errors
-            }
-        });
-
-        stream.on('end', async () => {
-            if (batch.length > 0) {
-                const { error } = await supabase
-                    .from('anac_rab')
-                    .upsert(batch, { onConflict: 'prefixo', ignoreDuplicates: false });
-                    
-                if (!error) totalInseridos += batch.length;
-            }
-            console.log(`[ANAC] Processamento concluído. ${totalInseridos} aeronaves atualizadas.`);
-            resolve();
-        });
-
-        stream.on('error', (err) => {
-            console.error('[ANAC] Erro no stream CSV:', err);
-            reject(err);
-        });
-    });
+export async function lerAeronaves(csvPath: string): Promise<Aeronave[]> {
+    const parser = fs.createReadStream(csvPath, { encoding: 'utf8' }).pipe(parse({
+        delimiter: ';',
+        columns: true,
+        skip_empty_lines: true,
+        relax_quotes: true,
+        relax_column_count: true,
+        bom: true,
+        from_line: 2 // a primeira linha é a data de atualização
+    }));
+    const aeronaves: Aeronave[] = [];
+    for await (const row of parser) {
+        const item = mapearLinhaAnac(row);
+        if (item) aeronaves.push(item);
+    }
+    return aeronaves;
 }
 
 async function main() {
+    dotenv.config({ path: '.env.local' });
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!url || !key) throw new Error('Faltam variáveis de ambiente do Supabase.');
     console.log("Iniciando sincronização ANAC RAB (Dados Reais)...");
-    const success = await downloadData();
-    if (success) {
-        try {
-            await processData();
-        } finally {
-            try {
-                fs.unlinkSync(CSV_PATH);
-            } catch(e) {}
-        }
-    } else {
-        console.error("Falha ao sincronizar ANAC.");
-        process.exit(1);
+    if (!await downloadData()) throw new Error('Falha no download do RAB.');
+    try {
+        await salvarAeronaves(createClient(url, key), await lerAeronaves(CSV_PATH));
+    } finally {
+        fs.rmSync(CSV_PATH, { force: true });
     }
 }
 
-main();
+// Importar as funções nos testes não carrega credenciais nem executa a carga.
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+    main().catch(error => {
+        console.error('[ANAC] Erro fatal:', error instanceof Error ? error.message : error);
+        process.exitCode = 1;
+    });
+}
