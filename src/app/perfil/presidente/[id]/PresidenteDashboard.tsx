@@ -9,7 +9,7 @@ import { PixelIcon } from "@/components/pixel/PixelIcon";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "@/components/ui/drawer";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { useViewport } from "@/hooks/use-mobile";
-import { agruparDespesasPorAnoMes, cpfParcial, type LancamentoCpgf, percentualSigiloso, rotuloMes } from "@/lib/cpgf";
+import { type LancamentoCpgf, type MesCpgf, mesesPorAno, percentualSigiloso, type ResumoCpgf, rotuloMes } from "@/lib/cpgf";
 import { brl, iniciais } from "@/lib/format";
 
 type Dados = Record<string, any>;
@@ -50,7 +50,7 @@ function Identidade({ perfil, tse }: { perfil: Dados; tse: Dados }) {
 			<Kv
 				items={[
 					{ key: "periodo", label: "Período", value: perfil.mandato },
-					{ key: "doc", label: "Documento", value: <span className="pg-code">{cpfParcial(tse?.cpf)}</span> },
+					{ key: "doc", label: "Documento", value: <span className="pg-code">{tse?.cpf ?? "RESTRITO"}</span> },
 				]}
 			/>
 		</Panel>
@@ -96,56 +96,83 @@ function Lancamentos({ itens, onAbrir }: { itens: LancamentoCpgf[]; onAbrir: (l:
 	);
 }
 
-function GrupoMes({ chave, mes, itens, aberto, onAlternar, onAbrir }: { chave: string; mes: string; itens: LancamentoCpgf[]; aberto: boolean; onAlternar: (k: string) => void; onAbrir: (l: LancamentoCpgf) => void }) {
-	const total = itens.reduce((acc, i) => acc + i.valor, 0);
+function useLancamentosDoMes(id: string, mes: string) {
+	const [itens, setItens] = useState<LancamentoCpgf[] | null>(null);
+	const [erro, setErro] = useState(false);
+	useEffect(() => {
+		fetch(`/api/perfil/presidente/${id}?mes=${mes}`)
+			.then((res) => {
+				if (!res.ok) throw new Error(`HTTP ${res.status}`);
+				return res.json();
+			})
+			.then((d) => setItens(d.lancamentos))
+			.catch(() => setErro(true));
+	}, [id, mes]);
+	return { itens, erro };
+}
+
+function LancamentosDoMes({ id, mes, onAbrir }: { id: string; mes: string; onAbrir: (l: LancamentoCpgf) => void }) {
+	const { itens, erro } = useLancamentosDoMes(id, mes);
+	if (erro) return <p className="pg-empty">Lançamentos indisponíveis agora. Feche e abra o mês para tentar de novo.</p>;
+	if (!itens) return <p className="pg-note"><Spinner /> Consultando…</p>;
+	return <Lancamentos itens={itens} onAbrir={onAbrir} />;
+}
+
+function GrupoMes({ id, resumo, aberto, onAlternar, onAbrir }: { id: string; resumo: MesCpgf; aberto: boolean; onAlternar: (k: string) => void; onAbrir: (l: LancamentoCpgf) => void }) {
 	return (
 		<div className="pg-acc">
-			<button type="button" className="pg-acc__head" aria-expanded={aberto} onClick={() => onAlternar(chave)}>
+			<button type="button" className="pg-acc__head" aria-expanded={aberto} onClick={() => onAlternar(resumo.mes)}>
 				<PixelIcon name={aberto ? "chevd" : "chev"} size={14} />
 				<b>
-					{rotuloMes(mes)} · {itens.length} itens
+					{rotuloMes(resumo.mes.slice(5))} · {resumo.lancamentos.toLocaleString("pt-BR")} itens
 				</b>
-				<span className="pg-label">{brl(total)}</span>
+				<span className="pg-label">{brl(resumo.total)}</span>
 			</button>
-			{aberto ? <Lancamentos itens={itens} onAbrir={onAbrir} /> : null}
+			{aberto ? <LancamentosDoMes id={id} mes={resumo.mes} onAbrir={onAbrir} /> : null}
 		</div>
 	);
 }
 
-function Extrato({ cpgf, onAbrir }: { cpgf: Dados; onAbrir: (l: LancamentoCpgf) => void }) {
+function Extrato({ id, cpgf, onAbrir }: { id: string; cpgf: ResumoCpgf | null; onAbrir: (l: LancamentoCpgf) => void }) {
 	const [aberto, setAberto] = useState<string | null>(null);
-	const pct = percentualSigiloso(cpgf.countSigiloso, cpgf.countTotal);
-	const porAno = agruparDespesasPorAnoMes(cpgf?.topDespesas);
-	const anos = Object.keys(porAno).sort((a, b) => b.localeCompare(a));
 	const alternar = (k: string) => setAberto((atual) => (atual === k ? null : k));
+	if (!cpgf) {
+		return (
+			<Panel title="Cartão corporativo (CPGF)" sub="Presidência da República">
+				<p className="pg-empty">Extrato indisponível agora. Tente de novo em alguns minutos.</p>
+			</Panel>
+		);
+	}
+	const pct = percentualSigiloso(cpgf.countSigiloso, cpgf.countTotal);
+	const periodo = cpgf.de ? `Presidência da República · ${cpgf.de} a ${cpgf.ate}` : "Presidência da República";
 
 	return (
-		<Panel title="Cartão corporativo (CPGF)" sub="Extrato por período" flush>
+		<Panel title="Cartão corporativo (CPGF)" sub={periodo} flush>
 			<div className="pg-panel__body">
 				<KStats
 					cols={2}
 					items={[
-						{ key: "tot", label: "Gasto da amostra", value: brl(cpgf.totalValor) },
+						{ key: "tot", label: "Gasto no período", value: brl(cpgf.totalValor) },
 						{ key: "sig", label: "Valor sigiloso", value: brl(cpgf.totalSigiloso), tone: "crit" },
-						{ key: "n", label: "Lançamentos", value: String(cpgf.countTotal) },
+						{ key: "n", label: "Lançamentos", value: cpgf.countTotal.toLocaleString("pt-BR") },
 						{ key: "pct", label: "Ocultação", value: `${String(pct).replace(".", ",")}%`, tone: "crit" },
 					]}
 				/>
 				<div className="pg-stack">
-					<div className="pg-opac" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Grau de opacidade do gasto">
+					<div className="pg-opac" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Lançamentos sob sigilo">
 						<i style={{ width: `${pct}%` }} />
 					</div>
-					<p className="pg-label" style={{ textAlign: "right" }}>Grau de opacidade do gasto</p>
+					<p className="pg-label" style={{ textAlign: "right" }}>Lançamentos sob sigilo</p>
 				</div>
 			</div>
-			{anos.length === 0 ? <p className="pg-empty">Nenhum dado aberto retornado na amostragem.</p> : null}
-			{anos.map((ano) => (
+			{cpgf.meses.length === 0 ? <p className="pg-empty">Nenhum lançamento na base.</p> : null}
+			{mesesPorAno(cpgf.meses).map(([ano, meses]) => (
 				<div key={ano}>
 					<div className="pg-acc__head" style={{ cursor: "default", gridTemplateColumns: "1fr" }}>
 						<b>{ano}</b>
 					</div>
-					{Object.keys(porAno[ano]).sort((a, b) => b.localeCompare(a)).map((mes) => (
-						<GrupoMes key={`${ano}-${mes}`} chave={`${ano}-${mes}`} mes={mes} itens={porAno[ano][mes]} aberto={aberto === `${ano}-${mes}`} onAlternar={alternar} onAbrir={onAbrir} />
+					{meses.map((m) => (
+						<GrupoMes key={m.mes} id={id} resumo={m} aberto={aberto === m.mes} onAlternar={alternar} onAbrir={onAbrir} />
 					))}
 				</div>
 			))}
@@ -229,7 +256,7 @@ function Corpo({ data, onAbrir, mobile }: { data: Dados; onAbrir: (l: Lancamento
 			<Patrimonio tse={tse} />
 		</div>
 	);
-	const extrato = <Extrato cpgf={cpgf} onAbrir={onAbrir} />;
+	const extrato = <Extrato id={perfil.id} cpgf={cpgf} onAbrir={onAbrir} />;
 	return (
 		<div className="pg-view">
 			<div className="pg-view__inner" style={{ gap: 16 }}>

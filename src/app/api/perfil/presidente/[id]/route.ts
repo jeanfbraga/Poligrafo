@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { checkRateLimit } from "@/lib/api-rate-limit";
 import { cacheSeCompleta } from "@/lib/cache-cdn";
-
+import { cpfParcial, filtroDoMes } from "@/lib/cpgf";
+import { buscarLancamentosDoMes, buscarResumoCpgf } from "@/lib/perfil-presidente";
 import presidentesTse from "@/services/integrations/data/presidentes.json";
-import { supabaseAdmin } from "@/lib/supabase-admin";
 
 export const maxDuration = 60; // Next.js Vercel limit for Serverless (or 300 in pro)
 
@@ -34,119 +34,56 @@ const VIP_MAP: Record<string, { nome: string; id: string; mandatoInicio: string;
 	},
 };
 
-const TRANSPARENCIA_API_KEY = process.env.TRANSPARENCIA_API_KEY || "";
+/** O cartão é recarregado uma vez por mês (cpgf-sync), e somar tudo lê até 30 páginas do banco. */
+const UM_DIA = 86_400;
 
-async function fetchWithTimeout(url: string, options: RequestInit = {}, timeout = 8000) {
-	const controller = new AbortController();
-	const id = setTimeout(() => controller.abort(), timeout);
-	try {
-		const response = await fetch(url, {
-			...options,
-			signal: controller.signal,
-			cache: "no-store",
-		});
-		clearTimeout(id);
-		return response;
-	} catch (e) {
-		clearTimeout(id);
-		throw e;
-	}
+function montarTse(id: string) {
+	const tse = (presidentesTse as Record<string, any>)[id];
+	if (!tse) return null;
+	const bens = [...(tse.bensDeclarados ?? [])].sort((a, b) => (b.valor || 0) - (a.valor || 0)).slice(0, 5);
+	return {
+		cpf: cpfParcial(tse.cpf), // o CPF completo não sai do servidor
+		idTse: tse.idTse,
+		idEleicao: tse.idEleicao,
+		idUe: "BR",
+		fotoUrl: tse.fotoUrl,
+		patrimonio: tse.patrimonioTotal || 0,
+		bens,
+		eleicao: tse.anoEleicao,
+	};
 }
 
-export async function GET(
-	request: Request,
-	context: { params: Promise<{ id: string }> },
-) {
+async function responderMes(id: string, mes: string) {
+	const filtro = filtroDoMes(mes);
+	if (!filtro) return NextResponse.json({ error: "Mês inválido. Use aaaa-mm." }, { status: 400 });
+	const lancamentos = await buscarLancamentosDoMes(id, filtro);
+	if (!lancamentos) return NextResponse.json({ error: "Lançamentos indisponíveis agora." }, { status: 503 });
+	return NextResponse.json({ mes, lancamentos }, { headers: cacheSeCompleta(lancamentos.length > 0, UM_DIA) });
+}
+
+/** Perfil com o resumo do cartão por mês; `?mes=aaaa-mm` devolve os lançamentos daquele mês. */
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
 	const limitado = checkRateLimit(request, { scope: "perfil-presidente", limit: 60 });
 	if (limitado) return limitado;
 	const { id } = await context.params;
 	const targetId = id?.toLowerCase() || "";
 	const vipInfo = VIP_MAP[targetId];
-
 	if (!vipInfo) {
 		return NextResponse.json({ error: "Presidente não encontrado na base VIP." }, { status: 404 });
 	}
 
-	try {
-		// Usa o cache local ("back end") ao invés de buscar ao vivo no TSE
-		const cachedTse = (presidentesTse as any)[targetId];
-		const tseDataPromise = Promise.resolve(cachedTse ? {
-			cpf: cachedTse.cpf,
-			idTse: cachedTse.idTse,
-			idEleicao: cachedTse.idEleicao,
-			idUe: "BR",
-			fotoUrl: cachedTse.fotoUrl,
-			patrimonioTotal: cachedTse.patrimonioTotal,
-			bensDeclarados: cachedTse.bensDeclarados,
-			anoEleicao: cachedTse.anoEleicao
-		} : null);
+	const mes = new URL(request.url).searchParams.get("mes");
+	if (mes !== null) return responderMes(targetId, mes);
 
-		// 2. CPGF (Cartão Corporativo) via Supabase
-		const fetchCpgf = async () => {
-			const { data, error } = await supabaseAdmin
-				.from("cpgf_despesas_cache")
-				.select("*")
-				.eq("id_presidente", targetId)
-				.order("data_transacao", { ascending: false });
-
-			if (error || !data || data.length === 0) {
-				return { totalValor: 0, totalSigiloso: 0, countTotal: 0, countSigiloso: 0, topDespesas: [] };
-			}
-
-			let totalValor = 0;
-			let totalSigiloso = 0;
-			let countSigiloso = 0;
-
-			for (const row of data) {
-				const valor = Number(row.valor_transacao) || 0;
-				totalValor += valor;
-				if (row.nome_fornecedor === "SIGILOSO") {
-					totalSigiloso += valor;
-					countSigiloso++;
-				}
-			}
-
-			const topDespesas = data.map(row => ({
-				data: row.data_transacao,
-				fornecedor: row.nome_fornecedor,
-				cnpj: row.cnpj_fornecedor,
-				valor: Number(row.valor_transacao) || 0,
-				tipoCartao: row.tipo_cartao
-			}));
-
-			return {
-				totalValor,
-				totalSigiloso,
-				countTotal: data.length,
-				countSigiloso,
-				topDespesas,
-			};
-		};
-
-		const [tseData, cpgfData] = await Promise.all([tseDataPromise, fetchCpgf()]);
-
-		return NextResponse.json({
-			perfil: {
-				id: targetId,
-				nome: vipInfo.nome,
-				cargo: targetId === "lula" ? "Presidente da República" : "Ex-Presidente da República",
-				mandato: `${vipInfo.mandatoInicio} - ${vipInfo.mandatoFim}`,
-			},
-			tse: tseData ? {
-				cpf: tseData.cpf,
-				idTse: tseData.idTse, // Inclui o SQ_CANDIDATO correto para a URL da foto
-				idEleicao: tseData.idEleicao,
-				idUe: tseData.idUe,
-				fotoUrl: tseData.fotoUrl,
-				patrimonio: tseData.patrimonioTotal || 0,
-				bens: tseData.bensDeclarados?.sort((a: any, b: any) => (b.valor || 0) - (a.valor || 0)).slice(0, 5) || [],
-				eleicao: tseData.anoEleicao,
-			} : null,
-			cpgf: cpgfData,
-		}, { headers: cacheSeCompleta(cpgfData.countTotal > 0) });
-
-	} catch (error: any) {
-		console.error("[PERFIL_API] Erro ao carregar perfil:", error);
-		return NextResponse.json({ error: error.message }, { status: 500 });
-	}
+	const cpgf = await buscarResumoCpgf(targetId);
+	return NextResponse.json({
+		perfil: {
+			id: targetId,
+			nome: vipInfo.nome,
+			cargo: targetId === "lula" ? "Presidente da República" : "Ex-Presidente da República",
+			mandato: `${vipInfo.mandatoInicio} - ${vipInfo.mandatoFim}`,
+		},
+		tse: montarTse(targetId),
+		cpgf,
+	}, { headers: cacheSeCompleta(Boolean(cpgf?.countTotal), UM_DIA) });
 }

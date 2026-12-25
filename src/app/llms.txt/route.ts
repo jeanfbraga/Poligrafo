@@ -23,9 +23,10 @@ O **Polígrafo** cruza dados públicos de fontes oficiais (Câmara dos Deputados
   - Endpoint de dados brutos: \`${baseUrl}/api/perfil/deputado/{id}\`
 
 - **Dossiê do Cartão Corporativo Presidencial (CPGF)**: ${baseUrl}/perfil/presidente/{id}
-  - Perfis suportados: \`lula\`, \`bolsonaro\`
+  - Perfis suportados: \`lula\`, \`bolsonaro\`, \`temer\`, \`dilma\`
   - Exemplo: \`${baseUrl}/perfil/presidente/lula\`
-  - Endpoint de dados brutos: \`${baseUrl}/api/perfil/presidente/{id}\`
+  - Endpoint de dados brutos: \`${baseUrl}/api/perfil/presidente/{id}\` (totais e resumo por mês)
+  - Lançamentos de um mês: \`${baseUrl}/api/perfil/presidente/{id}?mes=aaaa-mm\`
 
 - **Motor de Investigação SSE em Tempo Real**: ${baseUrl}/api/investigar?alvo={nome_ou_cpf}
   - Endpoint SSE (Server-Sent Events) que executa a malha OSINT e gera a rede de conexões em formato JSON.
