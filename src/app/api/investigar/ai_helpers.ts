@@ -31,10 +31,12 @@ async function chamarIA(
 	chaveRaiz: string,
 	timeoutPorModeloMs: number,
 	validar?: (json: unknown) => ResultadoValidacaoIA,
+	itens?: number,
 ): Promise<{ parsedJson: unknown } | null> {
 	if (iaDesligada()) return null;
 	const r = await gerar({
 		tarefa: "triagem-json", sistema, usuario, formato: "json", chaveRaiz, validar, timeoutPorModeloMs, prazo: new Prazo(30_000),
+		tokensDeSaida: itens ? tokensDeSaida(itens) : undefined,
 	});
 	return r.ok ? { parsedJson: r.dados } : null;
 }
@@ -45,6 +47,14 @@ async function chamarIA(
  * Com 20 notas o pedido fica em ~4,5 mil tokens de entrada.
  */
 export const TAMANHO_LOTE_IA = 20;
+
+/**
+ * Teto da resposta para um lote: ~130 tokens por item, mais a folga do raciocínio. O máximo de 3 mil
+ * mantém pedido + resposta abaixo dos 8 mil tokens por minuto do plano gratuito da Groq.
+ */
+export function tokensDeSaida(itens: number): number {
+	return Math.min(3_000, 500 + itens * 130);
+}
 
 export function dividirEmLotes<T>(itens: T[], tamanho: number = TAMANHO_LOTE_IA): T[][] {
 	const lotes: T[][] = [];
@@ -158,6 +168,7 @@ async function analisarLoteUnico(
 		"despesas_avaliadas",
 		12000, // 12s inicial
 		criarValidadorAvaliacoes("despesas_avaliadas", ids),
+		ids.length,
 	);
 
 	const regraLocal = (todas: any[]) =>
@@ -169,7 +180,7 @@ async function analisarLoteUnico(
 		(o, a) => aplicarAvaliacaoItem(o, a, "Sem maiores apontamentos da IA."), regraLocal);
 }
 
-
+/** Emendas em lotes, como as despesas: com 31 num pedido só, a resposta vinha cortada e era descartada. */
 export async function analisarEmendasComInteligencia(
 	emendas: any[],
 	ufPolitico: string,
@@ -177,8 +188,20 @@ export async function analisarEmendasComInteligencia(
 	casaLegislativa?: string,
 	normaLocal?: string,
 ) {
-	if (!emendas || emendas.length === 0) return [];
+	const resultado: any[] = [];
+	for (const lote of dividirEmLotes(emendas ?? [])) {
+		resultado.push(...(await analisarLoteDeEmendas(lote, ufPolitico, esferaPolitico, casaLegislativa, normaLocal)));
+	}
+	return resultado;
+}
 
+async function analisarLoteDeEmendas(
+	emendas: any[],
+	ufPolitico: string,
+	esferaPolitico: string,
+	casaLegislativa?: string,
+	normaLocal?: string,
+) {
 	const ids = idsDoLote(emendas.length, "e");
 	const loteOtimizado = emendas.map((e: any, i: number) => ({
 		id: ids[i],
@@ -199,6 +222,7 @@ export async function analisarEmendasComInteligencia(
 		"emendas_avaliadas",
 		12000,
 		criarValidadorAvaliacoes("emendas_avaliadas", ids),
+		ids.length,
 	);
 
 	const avaliacoes = avaliacoesDaResposta(response, "emendas_avaliadas", ids);
@@ -273,6 +297,7 @@ export async function analisarMalhaOsintComInteligencia(
 		"avaliacoes",
 		12000,
 		criarValidadorAvaliacoes("avaliacoes", ids),
+		ids.length,
 	);
 
 	const avaliacoes = avaliacoesDaResposta(response, "avaliacoes", ids);

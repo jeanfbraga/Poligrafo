@@ -30,6 +30,8 @@ export interface PedidoIA {
 	timeoutPorModeloMs?: number;
 	maxTentativas?: number;
 	maxTokens?: number;
+	/** Tamanho esperado da resposta (ver `tokensDeSaida` em transportes.ts). */
+	tokensDeSaida?: number;
 	fetchFn?: typeof fetch;
 	saude?: SaudeIA;
 	env?: NodeJS.ProcessEnv;
@@ -38,7 +40,7 @@ export interface PedidoIA {
 export interface Tentativa {
 	provedor: string;
 	modelo: string;
-	resultado: "OK" | "INVALIDO" | Falha["tipo"];
+	resultado: "OK" | "INVALIDO" | "TRUNCADO" | Falha["tipo"];
 	ms: number;
 }
 
@@ -99,7 +101,7 @@ async function tentarModelo(m: ModeloIA, st: Estado): Promise<RespostaIA | null>
 	const timeoutMs = st.prazo.limitar(st.pedido.timeoutPorModeloMs ?? 12_000);
 	const r = await chamarModelo(
 		{ provedor, modelo: m, chave: chaveDoProvedor(provedor, st.env) ?? "", baseUrl: provedor.baseUrl(st.env) ?? "", fetchFn: st.fetchFn },
-		{ sistema: st.pedido.sistema, usuario: st.pedido.usuario, formato: st.pedido.formato, timeoutMs, maxTokens: st.pedido.maxTokens },
+		{ sistema: st.pedido.sistema, usuario: st.pedido.usuario, formato: st.pedido.formato, timeoutMs, maxTokens: st.pedido.maxTokens, tokensDeSaida: st.pedido.tokensDeSaida },
 	);
 	const registro = (resultado: Tentativa["resultado"]) =>
 		st.tentativas.push({ provedor: m.provedor, modelo: m.id, resultado, ms: Date.now() - inicio });
@@ -111,7 +113,7 @@ async function tentarModelo(m: ModeloIA, st: Estado): Promise<RespostaIA | null>
 	}
 	const aprovado = aprovar(st.pedido, r.texto);
 	if (!aprovado.ok) {
-		registro("INVALIDO");
+		registro(r.truncado ? "TRUNCADO" : "INVALIDO");
 		return null;
 	}
 	st.saude.registrarSucesso(m.provedor, m.id);

@@ -87,6 +87,7 @@ SAÍDA OBRIGATÓRIA:
 - Para itens regulares, use score_letalidade baixo (5-25). Para suspeitos, use scores proporcionais (30-100).
 - NUNCA omita itens do array de saída. O array DEVE ter o mesmo número de itens recebidos no lote.
 - Cada item de saída DEVE repetir o campo "id" do item recebido, sem alterar.
+- SEJA BREVE. Item com score_letalidade abaixo de 30: devolva SÓ "id", "score_letalidade", "classificacao" e "motivo_ia" (até 8 palavras). Os outros campos são só para score 30 ou mais.
 - Estrutura obrigatória:
 {
   "${raiz}": [
@@ -96,7 +97,7 @@ SAÍDA OBRIGATÓRIA:
       "classificacao": "REGULAR_COM_RESSALVA | IRREGULARIDADE_FORMAL | DESVIO_DE_FINALIDADE | INDICIO_PENAL_RELEVANTE",
       "enquadramento_normativo": "norma ou artigo principal aplicável",
       "motivo_ia": "ALERTA CURTO EM CAIXA ALTA, MÁXIMO 20 PALAVRAS",
-      "fundamentacao_tecnica": "explicação objetiva, sem sensacionalismo, com no máximo 80 palavras"
+      "fundamentacao_tecnica": "explicação objetiva, sem sensacionalismo, com no máximo 40 palavras"
     }
   ]
 }`;
@@ -275,6 +276,7 @@ TIPOLOGIAS:
 REGRAS DE PRUDÊNCIA:
 - Ausência de transparência não é prova automática de desvio, mas é risco relevante.
 - Baixa execução, sozinha, pode refletir morosidade administrativa; só suba para faixa crítica quando houver acúmulo de sinais.
+- Emenda com pagamento baixo ou zero e SEM outro sinal nos dados: score até 55 e classificacao REGULAR_COM_RESSALVA. Descreva só o fato ("empenhada, sem pagamento registrado até agora"). NÃO escreva "desvio", "captura", "vitrine", "fraude" nem "crime" nesse caso.
 - Não invente beneficiário oculto se ele não constar.
 
 ${blocoSaidaJSON("emendas_avaliadas")}

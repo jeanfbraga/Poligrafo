@@ -27,6 +27,8 @@ export interface Provedor {
 	cabecalhosExtras?: Record<string, string>;
 	/** 429 neste provedor esgota a conta toda (ex.: OpenRouter :free). */
 	limiteDaConta?: boolean;
+	/** Sem `max_tokens` no pedido, corta a resposta em 2 a 3 mil tokens (Groq, medido em 28/12/2026). */
+	cortaSemTeto?: boolean;
 }
 
 export interface ModeloIA {
@@ -36,6 +38,8 @@ export interface ModeloIA {
 	jsonNativo: boolean;
 	/** Modelo de raciocínio (pode emitir <think>…</think> antes da resposta). */
 	raciocinio?: boolean;
+	/** `reasoning_effort` do pedido: o raciocínio longo consumia metade do teto da resposta. */
+	esforcoRaciocinio?: "low";
 	/** Tarefas para as quais o modelo serve (todas, se omitido). */
 	tarefas?: TarefaIA[];
 }
@@ -44,6 +48,7 @@ export const PROVEDORES: Record<IdProvedor, Provedor> = {
 	groq: {
 		id: "groq", nome: "Groq", transporte: "openai-compat", variaveisChave: ["GROQ_API_KEY"],
 		baseUrl: () => "https://api.groq.com/openai/v1",
+		cortaSemTeto: true,
 	},
 	openrouter: {
 		id: "openrouter", nome: "OpenRouter", transporte: "openai-compat", variaveisChave: ["OPENROUTER_API_KEY"],
@@ -94,7 +99,7 @@ function modelosDe(provedor: IdProvedor, ids: readonly string[], jsonNativo = tr
  * pelo `ia:verificar-modelos`); os demais só entram com chave cadastrada.
  */
 export const MODELOS: ModeloIA[] = [
-	...modelosDe("groq", GROQ_MODELS),
+	...modelosDe("groq", GROQ_MODELS).map((m): ModeloIA => (m.id.includes("gpt-oss") ? { ...m, esforcoRaciocinio: "low" } : m)),
 	...modelosDe("gemini", GEMINI_MODELS),
 	...modelosDe("openrouter", OPENROUTER_MODELS),
 	...modelosDe("cerebras", ["gpt-oss-120b", "llama-3.3-70b"]),

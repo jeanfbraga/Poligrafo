@@ -111,6 +111,20 @@ describe("contrato da IA — junção dos resultados", () => {
 		expect(r.map((e: any) => e.score_letalidade)).toEqual([40, 80]);
 	});
 
+	it("31 emendas vão em 2 lotes, na ordem, e o lote que falha não derruba o outro", async () => {
+		const emendas = Array.from({ length: 31 }, (_, i) => ({ codigoEmenda: String(i) }));
+		gerar
+			.mockResolvedValueOnce({ ok: true, dados: { emendas_avaliadas: idsDoLote(20, "e").map((id) => avaliacao(id, 15)) } })
+			.mockResolvedValueOnce({ ok: false, motivo: "ESGOTADO", tentativas: [] });
+		const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const r = await analisarEmendasComInteligencia(emendas, "RR", "FEDERAL");
+		expect(aviso.mock.calls.flat().join(" ")).toContain("[FALLBACK L4 EMENDAS]");
+		aviso.mockRestore();
+		expect(r.map((e: any) => e.codigoEmenda)).toEqual(emendas.map((e) => e.codigoEmenda));
+		expect(r.filter((e: any) => e.avaliado_por_ia)).toHaveLength(20);
+		expect(gerar.mock.calls.map((c) => (c[0] as { tokensDeSaida: number }).tokensDeSaida)).toEqual([3000, 1930]);
+	});
+
 	it("nó da malha não avaliado mantém o score que já tinha (sem o 20 padrão)", async () => {
 		const malha = [
 			{ id: "empresa-1", type: "EMPRESA", data: { label: "X", score_letalidade: 55 } },

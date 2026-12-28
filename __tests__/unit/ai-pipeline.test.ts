@@ -192,6 +192,13 @@ describe('🧠 AI Pipeline - Resolvedor Normativo & Triagem', () => {
             expect(resultado).toEqual([]);
         });
 
+        it('emenda sem pagamento não vira acusação no prompt', async () => {
+            const { construirPromptEmendas } = await import('../../src/services/ai/prompt-builder');
+            const prompt = construirPromptEmendas('FEDERAL', 'RR', [{ id: 'e0', percentualExecucao: 0 }]);
+            expect(prompt).toContain('SEM outro sinal nos dados: score até 55 e classificacao REGULAR_COM_RESSALVA');
+            expect(prompt).toContain('NÃO escreva "desvio"');
+        });
+
         it('[BUG-FIX] deve usar chave "emendas_avaliadas" no bloco de saída JSON', async () => {
             const resultado = await analisarEmendasComInteligencia([], 'SP', 'FEDERAL', 'CAMARA');
             expect(resultado).toEqual([]);

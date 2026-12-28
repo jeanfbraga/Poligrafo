@@ -33,6 +33,31 @@ describe("falhas", () => {
 		expect(f).toMatchObject({ tipo: "RATE_LIMIT", escopo: "modelo", cooldownMs: 35_000 });
 	});
 
+	it("Groq: vale o retry-after, não o reset da cota diária que vem em toda resposta", () => {
+		const headers = new Headers({
+			"retry-after": "11", "x-ratelimit-remaining-requests": "95", "x-ratelimit-reset-requests": "1h12m0s",
+			"x-ratelimit-remaining-tokens": "5956", "x-ratelimit-reset-tokens": "15.33s",
+		});
+		const corpo = '{"error":{"message":"Rate limit reached for model `openai/gpt-oss-120b` on tokens per minute (TPM)"}}';
+		expect(classificarFalha({ status: 429, headers, corpo })).toEqual({ tipo: "RATE_LIMIT", escopo: "modelo", cooldownMs: 11_000 });
+	});
+
+	it("sem retry-after, conta só o reset da cota que zerou", () => {
+		const base = { "x-ratelimit-reset-requests": "1h", "x-ratelimit-reset-tokens": "20s", "x-ratelimit-remaining-tokens": "0" };
+		expect(classificarFalha({ status: 429, headers: new Headers({ ...base, "x-ratelimit-remaining-requests": "9" }) }).cooldownMs).toBe(20_000);
+		expect(classificarFalha({ status: 429, headers: new Headers({ ...base, "x-ratelimit-remaining-requests": "0" }) }).cooldownMs).toBe(3_600_000);
+	});
+
+	it("cota diária do Gemini é por modelo: não derruba os outros modelos dele", () => {
+		const corpo = '{"error":{"message":"You exceeded your current quota","details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]},{"retryDelay":"43428s"}]}}';
+		expect(classificarFalha({ status: 429, corpo })).toEqual({ tipo: "RATE_LIMIT", escopo: "modelo", cooldownMs: 43_428_000 });
+		expect(classificarFalha({ status: 429, corpo: "quota per day exceeded" }).escopo).toBe("provedor");
+	});
+
+	it("429 'request too large' da Groq só pula a chamada (esperar não resolve)", () => {
+		expect(classificarFalha({ status: 429, corpo: "Request too large for model `qwen/qwen3.8-27b`" })).toEqual({ tipo: "PAYLOAD", escopo: "chamada" });
+	});
+
 	it("modelo descontinuado fica 24 h fora; 413 só pula nesta chamada; 401 pausa o provedor", () => {
 		expect(classificarFalha({ status: 400, corpo: "model_decommissioned" })).toMatchObject({ tipo: "NAO_EXISTE", escopo: "modelo" });
 		expect(classificarFalha({ status: 413 })).toEqual({ tipo: "PAYLOAD", escopo: "chamada" });
@@ -115,6 +140,38 @@ describe("gateway gerar()", () => {
 		});
 		expect(r.ok).toBe(true);
 		expect(r.tentativas.map((t) => t.resultado)).toEqual(["INVALIDO", "OK"]);
+	});
+
+	it("resposta cortada no teto de tokens aparece no log como TRUNCADO", async () => {
+		const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const corpo = { choices: [{ finish_reason: "length", message: { content: '{"avaliacoes": [' } }] };
+		const fetchFn = vi.fn(async () => new Response(JSON.stringify(corpo), { status: 200 }));
+		const r = await gerar({
+			tarefa: "triagem-json", sistema: "s", usuario: "u", formato: "json", chaveRaiz: "avaliacoes", maxTentativas: 1,
+			env: { GROQ_API_KEY: "g" } as unknown as NodeJS.ProcessEnv, fetchFn: fetchFn as never, saude: new SaudeIA(),
+		});
+		expect(r.tentativas.map((x) => x.resultado)).toEqual(["TRUNCADO"]);
+		expect(aviso.mock.calls.flat().join(" ")).toContain("=TRUNCADO (");
+		aviso.mockRestore();
+	});
+
+	it("tamanho da resposta e raciocínio curto vão só para a Groq", async () => {
+		const corpos: Record<string, unknown>[] = [];
+		const fetchFn = vi.fn(async (_u: string, init: RequestInit) => {
+			corpos.push(JSON.parse(String(init.body)));
+			return new Response("x", { status: 503 });
+		});
+		const pedir = (env: Record<string, string>) => gerar({
+			tarefa: "triagem-json", sistema: "s", usuario: "u", formato: "json", tokensDeSaida: 1800, maxTentativas: 1,
+			env: env as unknown as NodeJS.ProcessEnv, fetchFn: fetchFn as never, saude: new SaudeIA(),
+		});
+		const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
+		await pedir({ GROQ_API_KEY: "g" });
+		await pedir({ OPENROUTER_API_KEY: "o" });
+		aviso.mockRestore();
+		expect(corpos[0]).toMatchObject({ model: "openai/gpt-oss-120b", max_tokens: 1800, reasoning_effort: "low" });
+		expect(corpos[1]).not.toHaveProperty("max_tokens");
+		expect(corpos[1]).not.toHaveProperty("reasoning_effort");
 	});
 
 	it("chave do Gemini vai no cabeçalho, nunca na URL", async () => {

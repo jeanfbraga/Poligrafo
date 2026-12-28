@@ -36,27 +36,40 @@ export function lerDuracaoMs(texto: string | null | undefined): number | null {
 	return achou ? total : null;
 }
 
-function cooldownDe(headers: Headers | null, corpo: string): number | undefined {
-	const candidatos = [
-		headers?.get("retry-after"),
-		headers?.get("x-ratelimit-reset-requests"),
-		headers?.get("x-ratelimit-reset-tokens"),
-		corpo.match(/"retryDelay"\s*:\s*"([^"]+)"/)?.[1],
-	];
-	const ms = candidatos.map(lerDuracaoMs).filter((v): v is number => v !== null);
+/** Tempo até a cota voltar, só da cota que zerou (a Groq manda os dois "reset" em toda resposta). */
+function resetDaCotaZerada(headers: Headers | null): number | undefined {
+	const zeradas = ["requests", "tokens"].filter((c) => headers?.get(`x-ratelimit-remaining-${c}`) === "0");
+	const ms = zeradas.map((c) => lerDuracaoMs(headers?.get(`x-ratelimit-reset-${c}`))).filter((v): v is number => v !== null);
 	return ms.length ? Math.max(...ms) : undefined;
+}
+
+/**
+ * Pausa pedida pela fonte. O `retry-after` manda; antes valia o MAIOR de todos os cabeçalhos,
+ * e um limite de 11 s por minuto na Groq virava mais de 1 h de pausa (o reset da cota diária).
+ */
+function cooldownDe(headers: Headers | null, corpo: string): number | undefined {
+	return lerDuracaoMs(headers?.get("retry-after"))
+		?? lerDuracaoMs(corpo.match(/"retryDelay"\s*:\s*"([^"]+)"/)?.[1])
+		?? resetDaCotaZerada(headers);
 }
 
 const MODELO_INEXISTENTE = /model_decommissioned|model_not_found|does not exist|not found|no endpoints found|decommissioned/i;
 const CONTEXTO_GRANDE = /context.length|too large|maximum context|request too large|tokens? (per|limit)/i;
 const LIMITE_DIARIO = /per.day|daily|free-models-per-day|quota/i;
+/** Cota contada por modelo: Gemini ("...PerProjectPerModel-FreeTier") e Groq ("Rate limit reached for model"). */
+const LIMITE_POR_MODELO = /PerModel|reached for model/i;
+/** Groq: o pedido sozinho passa do limite por minuto; esperar não resolve. */
+const PEDIDO_ACIMA_DO_LIMITE = /request too large/i;
+
+function falha429(corpo: string, limiteDaConta: boolean, cooldownMs?: number): Falha {
+	if (PEDIDO_ACIMA_DO_LIMITE.test(corpo)) return { tipo: "PAYLOAD", escopo: "chamada" };
+	const daConta = limiteDaConta || (LIMITE_DIARIO.test(corpo) && !LIMITE_POR_MODELO.test(corpo));
+	return { tipo: "RATE_LIMIT", escopo: daConta ? "provedor" : "modelo", cooldownMs };
+}
 
 function falhaPorStatus(status: number, corpo: string, limiteDaConta: boolean, cooldown?: number): Falha {
 	if ([401, 402, 403].includes(status)) return { tipo: "AUTH", escopo: "provedor", cooldownMs: UMA_HORA };
-	if (status === 429) {
-		const daConta = limiteDaConta || LIMITE_DIARIO.test(corpo);
-		return { tipo: "RATE_LIMIT", escopo: daConta ? "provedor" : "modelo", cooldownMs: cooldown };
-	}
+	if (status === 429) return falha429(corpo, limiteDaConta, cooldown);
 	if (status === 404 || MODELO_INEXISTENTE.test(corpo)) return { tipo: "NAO_EXISTE", escopo: "modelo", cooldownMs: UM_DIA };
 	if (status === 413 || CONTEXTO_GRANDE.test(corpo)) return { tipo: "PAYLOAD", escopo: "chamada" };
 	if (status >= 500) return { tipo: "SERVIDOR", escopo: "modelo", cooldownMs: cooldown };

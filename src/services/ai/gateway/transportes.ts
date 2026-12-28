@@ -13,10 +13,12 @@ export interface PedidoTransporte {
 	formato: "json" | "texto";
 	timeoutMs: number;
 	maxTokens?: number;
+	/** Tamanho esperado da resposta; só vai para provedor que corta a resposta quando não é avisado. */
+	tokensDeSaida?: number;
 }
 
 export type ResultadoTransporte =
-	| { ok: true; texto: string }
+	| { ok: true; texto: string; /** O modelo parou no teto de tokens: a resposta está incompleta. */ truncado?: boolean }
 	| { ok: false; status?: number; headers?: Headers; corpo?: string; erro?: "TIMEOUT" | "REDE" };
 
 interface Contexto {
@@ -45,7 +47,7 @@ async function falhaHttp(res: Response): Promise<ResultadoTransporte> {
 	return { ok: false, status: res.status, headers: res.headers, corpo: await res.text().catch(() => "") };
 }
 
-async function chamarOpenAICompat(ctx: Contexto, p: PedidoTransporte): Promise<ResultadoTransporte> {
+function corpoOpenAI(ctx: Contexto, p: PedidoTransporte): Record<string, unknown> {
 	const corpo: Record<string, unknown> = {
 		model: ctx.modelo.id,
 		messages: [
@@ -54,14 +56,21 @@ async function chamarOpenAICompat(ctx: Contexto, p: PedidoTransporte): Promise<R
 		],
 		temperature: 0.1,
 	};
-	if (p.maxTokens) corpo.max_tokens = p.maxTokens;
+	const teto = p.maxTokens ?? (ctx.provedor.cortaSemTeto ? p.tokensDeSaida : undefined);
+	if (teto) corpo.max_tokens = teto;
+	if (ctx.modelo.esforcoRaciocinio) corpo.reasoning_effort = ctx.modelo.esforcoRaciocinio;
 	if (p.formato === "json" && ctx.modelo.jsonNativo) corpo.response_format = { type: "json_object" };
+	return corpo;
+}
+
+async function chamarOpenAICompat(ctx: Contexto, p: PedidoTransporte): Promise<ResultadoTransporte> {
 	const headers = { Authorization: `Bearer ${ctx.chave}`, ...(ctx.provedor.cabecalhosExtras ?? {}) };
 	try {
-		const res = await postar(ctx, `${ctx.baseUrl}/chat/completions`, headers, corpo, p.timeoutMs);
+		const res = await postar(ctx, `${ctx.baseUrl}/chat/completions`, headers, corpoOpenAI(ctx, p), p.timeoutMs);
 		if (!res.ok) return falhaHttp(res);
 		const dados = await res.json();
-		return { ok: true, texto: String(dados?.choices?.[0]?.message?.content ?? "") };
+		const escolha = dados?.choices?.[0];
+		return { ok: true, texto: String(escolha?.message?.content ?? ""), truncado: escolha?.finish_reason === "length" };
 	} catch (e) {
 		return erroDeRede(e);
 	}
@@ -88,8 +97,9 @@ async function chamarGemini(ctx: Contexto, p: PedidoTransporte): Promise<Resulta
 		const res = await postar(ctx, url, { "x-goog-api-key": ctx.chave }, corpoGemini(ctx, p), p.timeoutMs);
 		if (!res.ok) return falhaHttp(res);
 		const dados = await res.json();
-		const partes: { text?: string }[] = dados?.candidates?.[0]?.content?.parts ?? [];
-		return { ok: true, texto: partes.map((x) => x.text ?? "").join("") };
+		const candidato = dados?.candidates?.[0];
+		const partes: { text?: string }[] = candidato?.content?.parts ?? [];
+		return { ok: true, texto: partes.map((x) => x.text ?? "").join(""), truncado: candidato?.finishReason === "MAX_TOKENS" };
 	} catch (e) {
 		return erroDeRede(e);
 	}
