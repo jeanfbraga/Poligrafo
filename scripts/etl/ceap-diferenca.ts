@@ -31,6 +31,13 @@ export interface ResultadoDiferenca {
 	inseridas: number;
 }
 
+/**
+ * O arquivo cresce ~1,5 mil notas entre uma carga e outra. Em 28/12/2026 a base estava sem as
+ * passagens SIGEPA: a carga seguinte entraria com ~110 mil linhas de uma vez, com o Principal perto
+ * do limite do plano. Um salto desses só entra com --permitir-crescimento, depois de medir o banco.
+ */
+const MAX_CRESCIMENTO = 20_000;
+
 type ClienteCota = Pick<SupabaseClient, 'from'>;
 type LinhaDaBase = Omit<DespesaCota, 'casa' | 'ano'> & { id: number };
 
@@ -120,6 +127,7 @@ export async function gravarDiferenca(
 	casa: string,
 	ano: number,
 	registros: AsyncIterable<DespesaCota> | Iterable<DespesaCota>,
+	maxCrescimento = process.argv.includes('--permitir-crescimento') ? Infinity : MAX_CRESCIMENTO,
 ): Promise<ResultadoDiferenca> {
 	const { ids: base, categorias } = await lerBase(client, casa, ano);
 	const conferencia = new ConferenciaDaCota();
@@ -138,6 +146,10 @@ export async function gravarDiferenca(
 	conferencia.exigirSinal();
 	conferencia.exigirCategorias(categorias);
 	const sobras = [...base.values()].flat();
+	const crescimento = novas.length - sobras.length;
+	if (crescimento > maxCrescimento) {
+		throw new Error(`Carga aumentaria ${casa} ${ano} em ${crescimento} linhas (limite ${maxCrescimento}). Confira o espaço do banco e rode com --permitir-crescimento. Base preservada.`);
+	}
 
 	await emLotes(sobras, LOTE_EXCLUSAO, async (ids) => {
 		const { error } = await client.from(TABELA).delete().eq('ano', ano).eq('casa', casa).in('id', ids);

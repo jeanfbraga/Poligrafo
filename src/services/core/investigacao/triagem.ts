@@ -4,13 +4,14 @@
  * de aeronave consulta a ANAC, a frota do fornecedor e se ele é empresa ou doador do político.
  */
 import { analisarLoteComInteligencia, analisarMalhaOsintComInteligencia } from "@/app/api/investigar/ai_helpers";
-import { verificarAeronaveAnac } from "@/app/api/investigar/scrapers/osint-contratos";
 import { investigarFornecedorNivelHard } from "@/app/api/investigar/scrapers/osint-societario";
-import { normalizeString } from "@/app/api/investigar/tse";
 import { normalizarDespesa } from "@/services/core/despesa-normalizada";
-import { buscarAeronavesProprietario } from "@/services/integrations/anac/client";
+import { regexFretamento } from "@/services/ai/heuristics-engine";
+import { noAeronave } from "@/services/core/no-aeronave";
+import { confirmarVinculoSocietario, nomesDeReferencia } from "@/services/core/socio-confirmacao";
+import { aeronaveCitada, aeronavesDaEmpresa } from "@/services/integrations/anac/client";
 import { buscarDadosCnpj } from "@/services/integrations/receita/cnpj";
-import { type Investigacao, naMalha, naTela, status } from "./contexto";
+import { type Investigacao, naTela, nomesDoPolitico, status } from "./contexto";
 import { gravarFotoParcial } from "./registro";
 
 /* ------------------------------- Malha OSINT ------------------------------- */
@@ -54,30 +55,10 @@ async function aprofundarOuResumir(r: Rodada, d: any, av: Avaliacao): Promise<vo
 	if (d.motivo_ia) av.alertas.unshift(`[POLÍGRAFO IA]: ${d.motivo_ia}`);
 }
 
-const FRETAMENTO = /TÁXI AÉREO|AERONAVE|FRETAMENTO|CHARTER|VOO FRETADO|LOCAÇÃO.*AERONAVE/;
-
-/** 1. Prefixo de aeronave no texto da despesa. */
-async function aeronaveNoTexto(r: Rodada, texto: string, av: Avaliacao): Promise<void> {
-	const anac = await verificarAeronaveAnac(texto);
-	if (!anac?.marca) return;
-	status(r.inv, `[OSINT LAZY] Aeronave suspeita detectada. Puxando Dossiê do prefixo ${anac.marca} na ANAC...`);
-	av.alertas.push(`[ANAC/RAB] Aeronave Prefixo ${anac.marca} localizada. Proprietário: ${anac.proprietario_nome}. Status: ${anac.situacao_aeronavegabilidade}.`);
-	av.score += 40;
-}
-
-function noAeronaveDoFornecedor(inv: Investigacao, cnpj: string, anv: any) {
-	return {
-		id: `anac-forn-${cnpj}-${anv.prefixo || Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
-		type: "CONTRATO" as const,
-		_origemId: inv.pessoaId,
-		data: {
-			label: `AERONAVE DO FORNECEDOR: ${anv.prefixo || "N/I"}`,
-			objeto: `Empresa: ${cnpj} | Modelo: ${anv.modelo || "N/I"} | Fabricante: ${anv.fabricante || "N/I"} | Status: ${anv.situacao || "N/I"}`,
-			valor: 0,
-			codigo: anv.prefixo || "ANAC",
-			ano: "RAB/ANAC",
-		},
-	};
+/** 1. Matrícula de aeronave citada na despesa: informação de contexto, não pesa na nota. */
+async function aeronaveNoTexto(texto: string, av: Avaliacao): Promise<void> {
+	const a = await aeronaveCitada(texto);
+	if (a) av.alertas.push(`[ANAC/RAB] Aeronave ${a.prefixo} citada na despesa. Proprietário: ${a.proprietario_nome}. Situação: ${a.situacao}.`);
 }
 
 /** 2. Frota da empresa de táxi aéreo (uma consulta e uma emissão por CNPJ). */
@@ -85,14 +66,15 @@ async function frotaDoFornecedor(r: Rodada, cnpj: string, av: Avaliacao): Promis
 	try {
 		if (!r.frotaCache.has(cnpj)) {
 			status(r.inv, `[ANAC DEEP] Rastreando frota do fornecedor de táxi aéreo (CNPJ: ${cnpj})...`);
-			r.frotaCache.set(cnpj, await buscarAeronavesProprietario(cnpj));
+			r.frotaCache.set(cnpj, await aeronavesDaEmpresa(cnpj));
 		}
 		const frota = r.frotaCache.get(cnpj)!;
 		if (frota.length === 0 || r.frotaEmitida.has(cnpj)) return;
 		r.frotaEmitida.add(cnpj);
 		status(r.inv, `[ANAC] ${frota.length} aeronave(s) registrada(s) no CNPJ do fornecedor de fretamento!`);
 		for (const anv of frota) {
-			naMalha(r.inv, noAeronaveDoFornecedor(r.inv, cnpj, anv));
+			// A malha já foi emitida nesta altura: vai direto para a tela.
+			naTela(r.inv, noAeronave(`anac-forn-${cnpj}`, r.inv.pessoaId, anv, "AERONAVE DO FORNECEDOR:"));
 			av.alertas.push(`[ANAC/RAB] Frota do fornecedor: ${anv.prefixo} (${anv.modelo || "N/I"})`);
 		}
 	} catch (e) {
@@ -114,34 +96,16 @@ function conflitosDoFretamento(r: Rodada, cnpj: string, av: Avaliacao): void {
 	}
 }
 
-/** Alerta se o sócio do QSA contém o nome (ou o nome civil) do político. */
-function alertaDeSocio(r: Rodada, socio: any, empresa: any, cnpj: string): string | null {
-	const { dep, detalhes } = r.inv;
-	const socioNorm = normalizeString(socio.nome_socio || "");
-	const nomeNorm = normalizeString(dep.nome);
-	const nomeCivilNorm = normalizeString(detalhes?.nomeCivil || "");
-	const razao = empresa.razao_social || cnpj;
-	if (nomeNorm && socioNorm.includes(nomeNorm)) return `[CONFLITO GRAVÍSSIMO] O político "${dep.nome}" é SÓCIO da empresa de táxi aéreo (${razao})!`;
-	if (nomeCivilNorm && nomeCivilNorm.length > 5 && socioNorm.includes(nomeCivilNorm)) {
-		return `[CONFLITO GRAVÍSSIMO] O nome civil do político "${detalhes?.nomeCivil}" consta como SÓCIO da empresa de táxi aéreo (${razao})!`;
-	}
-	return null;
-}
-
-/** 5. QSA reverso: o político é sócio da empresa de táxi aéreo? */
+/** 5. QSA reverso: o político é sócio da empresa? Nome completo e, havendo CPF, os dígitos do meio. */
 async function politicoNoQsaDoFornecedor(r: Rodada, cnpj: string, av: Avaliacao): Promise<void> {
 	try {
 		// BrasilAPI com reserva no Minha Receita e fila (receita/cnpj.ts).
 		const res = await buscarDadosCnpj(cnpj);
 		if (!res.ok) return;
-		const empresa: any = res.dados;
-		for (const socio of empresa.qsa || []) {
-			const alerta = alertaDeSocio(r, socio, empresa, cnpj);
-			if (!alerta) continue;
-			av.alertas.push(alerta);
-			av.score = 100;
-			break;
-		}
+		const v = confirmarVinculoSocietario(res.dados, nomesDeReferencia(nomesDoPolitico(r.inv)), r.inv.identidade.cpf);
+		if (!v.confirmado) return;
+		av.alertas.push(`[CONFLITO GRAVÍSSIMO] O político "${r.inv.dep.nome}" é SÓCIO da empresa de táxi aéreo (${res.dados.razao_social || cnpj}): ${v.motivo}.`);
+		av.score = 100;
 	} catch (e) {
 		console.warn("[QSA REVERSO FRETAMENTO] Erro:", e);
 	}
@@ -158,9 +122,9 @@ async function fretamentoComCnpj(r: Rodada, d: any, av: Avaliacao): Promise<void
 /** Lazy loading OSINT: aeronaves (ANAC) e fretamento. */
 async function osintDeAeronave(r: Rodada, d: any, av: Avaliacao): Promise<void> {
 	const texto = `${d.tipoDespesa} ${d.nomeFornecedor} ${d.motivo_ia}`.toUpperCase();
-	const fretamento = FRETAMENTO.test(texto);
+	const fretamento = regexFretamento.test(texto);
 	if (!fretamento && !texto.includes("LOCAÇÃO")) return;
-	await aeronaveNoTexto(r, texto, av);
+	await aeronaveNoTexto(texto, av);
 	if (fretamento) await fretamentoComCnpj(r, d, av);
 }
 

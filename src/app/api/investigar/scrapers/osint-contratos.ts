@@ -1,6 +1,5 @@
 import { buscarContratosPorFornecedor } from "@/services/integrations/contratos/fornecedor";
 import { buscarConveniosEntidade } from "@/services/integrations/transparencia/convenios-client";
-import { fetchWithTimeout } from "../tse";
 
 /**
  * Contratos públicos em que o CNPJ (doador) é o FORNECEDOR.
@@ -34,22 +33,6 @@ export async function buscarConveniosTransferegov(cnpjLimpo: string) {
 		if (convenios.length === 0) return null;
 		const valorTotal = convenios.reduce((acc, c) => acc + (Number(c.valorGlobal) || 0), 0);
 		return { quantidade: convenios.length, valorTotal };
-	} catch (_e) {
-		return null;
-	}
-}
-
-export async function verificarAeronaveAnac(textoBusca: string) {
-	const regexPrefixo = /\b(PR|PP|PT|PS)[-\s]?([A-Z]{3}|[0-9]{3})\b/gi;
-	const match = regexPrefixo.exec(textoBusca);
-	if (!match) return null;
-
-	const prefixo = `${match[1]}-${match[2]}`.toUpperCase();
-	try {
-		const url = `https://rab.api.aero/v1/aeronaves/${prefixo}`;
-		const res = await fetchWithTimeout(url, { timeout: 3500 });
-		if (!res.ok) return null;
-		return await res.json();
 	} catch (_e) {
 		return null;
 	}

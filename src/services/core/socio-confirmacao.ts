@@ -77,7 +77,8 @@ function avaliarSocio(socio: SocioQsa, miolo: string | null): Veredito {
 /** MEI/empresário individual: razão social com o nome e, se houver, o CPF inteiro do político. */
 function avaliarRazaoSocial(razao: string | undefined, nomes: string[], cpf: string | null): Veredito {
 	const r = normalizarNome(razao);
-	if (!nomes.some((n) => r.includes(n))) return { confirmado: false, motivo: "QSA vazio e razão social sem o nome do político" };
+	// Nome de urna de uma palavra ("ALBUQUERQUE") está na razão social de muita empresa alheia.
+	if (!nomes.some((n) => n.includes(" ") && r.includes(n))) return { confirmado: false, motivo: "QSA vazio e razão social sem o nome do político" };
 	const fim = String(razao ?? "").match(/(\d{3}\.?\d{3}\.?\d{3}-?\d{2})\s*$/)?.[1];
 	const cpfNaRazao = fim ? soDigitos(fim) : null;
 	if (cpf && cpfNaRazao && cpfNaRazao !== cpf) {

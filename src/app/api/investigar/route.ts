@@ -99,28 +99,6 @@ async function _buscarDetalhesPolitico(
 
 // NOVA FUNÇÃO: Investiga a Pessoa Física do Político
 
-// NOVA FUNÇÃO: Bate na base de Aeronaves caso haja um prefixo suspeito
-async function _verificarAeronaveAnac(textoBusca: string) {
-	// Regex para extrair prefixos de aeronaves brasileiras (ex: PR-ABC, PP-XYZ, PT-123)
-	const regexPrefixo = /\b(PR|PP|PT|PS)[-\s]?([A-Z]{3}|[0-9]{3})\b/gi;
-	const match = regexPrefixo.exec(textoBusca);
-	if (!match) return null;
-	const prefixo = `${match[1]}-${match[2]}`.toUpperCase();
-	try {
-		// Usando API da comunidade/RAB para consultar o prefixo
-		const url = `https://rab.api.aero/v1/aeronaves/${prefixo}`;
-		const res = await fetchWithTimeout(url, {
-			timeout: 3500,
-		});
-		if (!res.ok) return null;
-		return await res.json();
-	} catch (_e) {
-		return null;
-	}
-}
-
-// A função buscarAeronavesProprietario foi movida para lib/anac/client.ts
-
 // Funções do TSE removidas (buscarDoadoresTSE movido para ai_helpers.ts)
 
 // A função buscarDoadoresTSE foi movida para tse.ts e agora é importada.

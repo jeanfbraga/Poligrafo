@@ -10,9 +10,11 @@ const regexConsultoria = /consultoria|assessoria|serviços gráficos/i;
 const regexLocacaoVeiculo =
 	/locação de veículo|aluguel de veículo|locação.*van|locação.*ônibus|locação.*carro/i;
 const regexCombustivel = /combustível|combustiveis|posto/i;
-// Fretamento e táxi aéreo — tratamento específico e mais conservador
-const regexFretamento =
-	/fretamento|táxi aéreo|locação de aeronave|charter|voo fretado/i;
+/**
+ * Fretamento de AERONAVE e táxi aéreo. "Fretamento" sozinho não serve: a rubrica do carro alugado
+ * é "LOCAÇÃO OU FRETAMENTO DE VEÍCULOS AUTOMOTORES", e a locadora virava empresa de táxi aéreo.
+ */
+export const regexFretamento = /t[áa]xi a[ée]reo|aeronave|charter|voo fretado/i;
 
 const PADRAO_ENQUADRAMENTO = "Análise Automática (sem IA disponível)";
 const PADRAO_FUNDAMENTACAO =

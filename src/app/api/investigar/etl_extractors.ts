@@ -1,6 +1,7 @@
 import { parse } from "csv-parse/sync";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { LIMITE_NOTAS_CEAP } from "@/lib/investigacao/cota";
+import { mesmoAutor } from "@/services/core/autor-emenda";
 import { fetchWithTimeout, normalizeString } from "./tse";
 
 // ==========================================
@@ -397,7 +398,8 @@ export async function buscarEmendas(nomePolitico: string) {
 	const apiKey = process.env.TRANSPARENCIA_API_KEY || "";
 	if (!apiKey) return { emendas: [], resumo: null };
 
-	const todasEmendas = await coletarEmendasTransparencia(nomePolitico, apiKey);
+	const encontradas = await coletarEmendasTransparencia(nomePolitico, apiKey);
+	const todasEmendas = encontradas.filter((e) => mesmoAutor(e.nomeAutor, nomePolitico));
 	if (todasEmendas.length === 0) return { emendas: [], resumo: null };
 
 	const emendasEnriquecidas = todasEmendas.map(enriquecerEmenda);

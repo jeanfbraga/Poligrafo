@@ -91,9 +91,10 @@ describe('🔍 Regras de Extração e Ordenação (ETL)', () => {
             process.env.TRANSPARENCIA_API_KEY = 'mock_key';
 
             const mockPage = [
-                { codigoEmenda: '1', tipoEmenda: 'Emenda Individual', valorEmpenhado: '50.000,00', valorLiquidado: '0', valorPago: '0', valorRestoInscrito: '0', valorRestoCancelado: '0', valorRestoPago: '0' },
-                { codigoEmenda: '2', tipoEmenda: 'Emenda de Relator', valorEmpenhado: '1.500.000,00', valorLiquidado: '0', valorPago: '0', valorRestoInscrito: '0', valorRestoCancelado: '0', valorRestoPago: '0' },
-                { codigoEmenda: '3', tipoEmenda: 'Emenda de Bancada', valorEmpenhado: '500.000,00', valorLiquidado: '0', valorPago: '0', valorRestoInscrito: '0', valorRestoCancelado: '0', valorRestoPago: '0' }
+                { codigoEmenda: '1', nomeAutor: 'BELTRANO', tipoEmenda: 'Emenda Individual', valorEmpenhado: '50.000,00', valorLiquidado: '0', valorPago: '0', valorRestoInscrito: '0', valorRestoCancelado: '0', valorRestoPago: '0' },
+                { codigoEmenda: '2', nomeAutor: 'BELTRANO', tipoEmenda: 'Emenda de Relator', valorEmpenhado: '1.500.000,00', valorLiquidado: '0', valorPago: '0', valorRestoInscrito: '0', valorRestoCancelado: '0', valorRestoPago: '0' },
+                { codigoEmenda: '3', nomeAutor: 'BELTRANO', tipoEmenda: 'Emenda de Bancada', valorEmpenhado: '500.000,00', valorLiquidado: '0', valorPago: '0', valorRestoInscrito: '0', valorRestoCancelado: '0', valorRestoPago: '0' },
+                { codigoEmenda: '4', nomeAutor: 'JOAO BELTRANO', tipoEmenda: 'Emenda Individual', valorEmpenhado: '9.000.000,00' }
             ];
 
             // @ts-ignore

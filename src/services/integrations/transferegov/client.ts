@@ -9,7 +9,8 @@ import type { ResumoEmendasPIX, TransferenciaEspecial } from "./types";
 // ==========================================
 const TRANSFEREGOV_API_BASE = "https://api.transferegov.gestao.gov.br";
 const PLANO_ACAO_URL = `${TRANSFEREGOV_API_BASE}/transferenciasespeciais/plano_acao_especial`;
-const DEFAULT_PAGE_SIZE = 15;
+/** Com 15, o resumo parava em 75 emendas (5 páginas) e mostrava isso como total. */
+const DEFAULT_PAGE_SIZE = 200;
 const DEFAULT_TIMEOUT = 12000;
 
 // ==========================================
@@ -127,7 +128,8 @@ async function fetchTransferencias(
 
 /**
  * Busca emendas PIX (transferências especiais) por nome do parlamentar.
- * Usa filtro ilike (case-insensitive, partial match) do PostgREST.
+ * Nome inteiro, sem diferença de maiúsculas (ilike sem curinga): por pedaço do nome entravam
+ * as emendas de homônimos ("Albuquerque" trazia 145, das quais 29 dele).
  */
 export async function buscarEmendasPorAutor(
 	nomeAutor: string,
@@ -135,7 +137,7 @@ export async function buscarEmendasPorAutor(
 	pagina = 1,
 ): Promise<TransferenciaEspecial[]> {
 	const filters: Record<string, string> = {
-		nome_parlamentar_emenda_plano_acao: `ilike.*${nomeAutor}*`,
+		nome_parlamentar_emenda_plano_acao: `ilike.${nomeAutor.trim()}`,
 	};
 	if (ano) filters.ano_plano_acao = `eq.${ano}`;
 	return fetchTransferencias(filters, pagina);

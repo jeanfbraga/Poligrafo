@@ -143,12 +143,12 @@ async function conveniosDaEmpresa(inv: Investigacao, cnpj: string): Promise<void
 	await buscarReceitasFederais(cnpj, `empresa-${cnpj}`, inv.sendEvent);
 	const convenios = await buscarConveniosTransferegov(cnpj);
 	if (!(convenios && convenios.quantidade > 0)) return;
-	status(inv, `[ALTA SUSPEIÇÃO] A empresa privada (${cnpj}) possui ${convenios.quantidade} convênio(s) federal(is) ativos milionários.`);
+	status(inv, `A empresa ${cnpj} tem ${convenios.quantidade} convênio(s) federal(is), somando R$ ${convenios.valorTotal.toLocaleString("pt-BR")}.`);
 	naMalha(inv, {
 		id: `convenio-${cnpj}-${Date.now()}`,
 		type: "CONTRATO",
 		_origemId: `empresa-${cnpj}`,
-		data: { label: "Convênio Transferegov.br", objeto: `${convenios.quantidade} convênios ativos milionários.`, valor: convenios.valorTotal, codigo: cnpj, ano: "Atual" },
+		data: { label: "Convênio Transferegov.br", objeto: `${convenios.quantidade} convênio(s) federal(is).`, valor: convenios.valorTotal, codigo: cnpj, ano: "Atual" },
 	});
 }
 

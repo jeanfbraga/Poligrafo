@@ -60,6 +60,12 @@ export interface Investigacao extends Execucao {
 	isDev: boolean;
 }
 
+/** Nomes civil e de urna do político, para conferir com sócios e proprietários. */
+export function nomesDoPolitico(inv: Investigacao): (string | null | undefined)[] {
+	const { dep, detalhes } = inv;
+	return [detalhes?.nomeCivil, dep.nomeCivil, dep._tseResult?.nome, dep._tseResult?.nomeUrna, dep.nome];
+}
+
 /** Vai para a triagem da IA (que emite depois) e para o cache. */
 export function naMalha(e: Execucao, no: any): void {
 	e.malha.push(no);

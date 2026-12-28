@@ -9,6 +9,10 @@ on:
         description: Conferir todos os anos da janela, e nao so o atual e o anterior
         type: boolean
         default: false
+      permitir_crescimento:
+        description: Aceitar mais de 20 mil linhas novas num ano (medir antes o espaco do Principal)
+        type: boolean
+        default: false
 
 concurrency:
   group: ceap-sync
@@ -46,7 +50,8 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           TODOS: ${{ inputs.todos && '--todos' || '' }}
-        run: npx tsx scripts/etl/ceap-sync.ts $TODOS
+          CRESCER: ${{ inputs.permitir_crescimento && '--permitir-crescimento' || '' }}
+        run: npx tsx scripts/etl/ceap-sync.ts $TODOS $CRESCER
 
   outro-runner:
     needs: sync
@@ -70,4 +75,5 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           TODOS: ${{ inputs.todos && '--todos' || '' }}
-        run: npx tsx scripts/etl/ceap-sync.ts $TODOS
+          CRESCER: ${{ inputs.permitir_crescimento && '--permitir-crescimento' || '' }}
+        run: npx tsx scripts/etl/ceap-sync.ts $TODOS $CRESCER

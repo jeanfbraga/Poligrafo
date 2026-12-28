@@ -76,6 +76,16 @@ function extrairValorLiquido(liquidoRaw?: string): number | null {
 	return Number.isFinite(valor) ? valor : null;
 }
 
+/**
+ * Em dezembro/2026 a Câmara passou a publicar o líquido com o sinal trocado (nota de R$ 250,00 com
+ * vlrLiquido -250.0), menos nas passagens aéreas. O sinal certo é o de vlrDocumento: estorno tem os
+ * dois negativos. Conferido em 28/12/2026 contra 3.491 notas já gravadas, sem nenhuma exceção.
+ */
+export function corrigirSinal(liquido: number | null, documentoRaw?: string): number | null {
+	const documento = extrairValorLiquido(documentoRaw);
+	return liquido !== null && liquido < 0 && documento !== null && documento > 0 ? -liquido : liquido;
+}
+
 function extrairDocFornecedor(doc?: string): string | null {
 	if (!doc) return null;
 	return doc.replace(/\D/g, '') || null;
@@ -91,7 +101,7 @@ function parseRegistroCeap(record: RegistroCsv, ano: number): DespesaCota | null
 	const id = extrairCadastroId(record);
 	if (id === null) return null;
 
-	const valor = extrairValorLiquido(record.vlrLiquido);
+	const valor = corrigirSinal(extrairValorLiquido(record.vlrLiquido), record.vlrDocumento);
 	validarAnoEValor(Number(record.numAno), ano, valor);
 
 	return {

@@ -36,6 +36,14 @@ export const ALVOS: AlvoMatriz[] = [
 		exercita: "TSE lido das nossas bases (sem DivulgaCand ao vivo); patrimônio 2022 e 2026",
 	},
 	{
+		id: "dep-federal-rr-homonimos",
+		descricao: "Deputado federal (RR) com nome de urna de uma palavra, igual ao sobrenome de outros deputados",
+		alcada: "federal",
+		consulta: { ref: "FEDERAL:CAMARA:220538" },
+		cargoEsperado: "Deputado Federal",
+		exercita: "emendas e aeronaves só dele, sem as de homônimos (28/12/2026)",
+	},
+	{
 		id: "dep-federal-rs-gabinete",
 		descricao: "Deputado federal (RS) com funcionários que doaram e um com mandato de vereador",
 		alcada: "federal",

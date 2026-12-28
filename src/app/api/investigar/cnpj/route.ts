@@ -5,28 +5,13 @@ import { NextResponse } from "next/server";
 import { checkRateLimit } from "@/lib/api-rate-limit";
 import { documentoFormatado } from "@/lib/format";
 import { resolverCnpjDaEmpresa } from "@/services/core/empresas-declaradas";
+import { noAeronave } from "@/services/core/no-aeronave";
 import { type EmpresaQsa, nomesDeReferencia } from "@/services/core/socio-confirmacao";
+import { aeronavesDaEmpresa } from "@/services/integrations/anac/client";
 import { buscarDadosCnpj } from "@/services/integrations/receita/cnpj";
 
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
-
-async function fetchWithTimeout(resource: string, options: any = {}) {
-	const timeout = 4500;
-	const controller = new AbortController();
-	const id = setTimeout(() => controller.abort(), timeout);
-	try {
-		const response = await fetch(resource, {
-			...options,
-			signal: controller.signal,
-		});
-		clearTimeout(id);
-		return response;
-	} catch (e) {
-		clearTimeout(id);
-		throw e;
-	}
-}
 
 interface ParametrosPivo {
 	/** 14 dígitos, ou vazio no modo por nome. */
@@ -119,7 +104,6 @@ async function emitirSancoesCgu(cnpjLimpo: string, empresaId: string, apiKey: st
 				data: {
 					label: `SANÇÃO CGU: ${s.tipoSancao || "Sanção"}`,
 					objeto: s.fundamentacaoLegal || s.orgaoSancionador || "Detalhes indisponíveis",
-					valor: 0,
 					codigo: "CGU-SANÇÃO",
 					ano: s.dataInicioSancao || "N/I",
 				},
@@ -152,40 +136,15 @@ async function emitirConveniosTransferegov(cnpjLimpo: string, empresaId: string,
 	} catch (_e) {}
 }
 
-async function emitirAeronavesAnac(
-	cnpjLimpo: string,
-	empresaId: string,
-	razaoSocial: string,
-	sendEvent: any,
-) {
-	try {
-		const res = await fetchWithTimeout(
-			`https://rab.api.aero/v1/aeronaves?proprietario=${encodeURIComponent(cnpjLimpo)}`,
-		);
-		if (!res.ok) return;
-		const anacData = await res.json();
-		const aeronaves = Array.isArray(anacData) ? anacData : anacData?.aeronaves || [];
-		aeronaves.slice(0, 3).forEach((anv: any, idx: number) => {
-			sendEvent("NODE_NOVO", {
-				id: `anac-drill-${cnpjLimpo}-${idx}-${Date.now()}`,
-				type: "CONTRATO",
-				_origemId: empresaId,
-				data: {
-					label: `AERONAVE ${anv.marca || anv.prefixo || "N/I"}`,
-					objeto: `Proprietário: ${anv.proprietario_nome || razaoSocial} | Modelo: ${anv.modelo || "N/I"} | Fabricante: ${anv.fabricante || "N/I"}`,
-					valor: 0,
-					codigo: anv.marca || anv.prefixo || "ANAC",
-					ano: "RAB/ANAC",
-				},
-			});
-		});
-	} catch (_e) {}
+async function emitirAeronavesAnac(cnpjLimpo: string, empresaId: string, sendEvent: any) {
+	for (const a of await aeronavesDaEmpresa(cnpjLimpo)) {
+		sendEvent("NODE_NOVO", noAeronave(`anac-drill-${cnpjLimpo}`, empresaId, a));
+	}
 }
 
 async function executarVarreduraGovFederal(
 	cnpjLimpo: string,
 	empresaId: string,
-	razaoSocial: string,
 	sendEvent: any,
 ) {
 	const apiKey = process.env.TRANSPARENCIA_API_KEY;
@@ -197,7 +156,7 @@ async function executarVarreduraGovFederal(
 	sendEvent("STATUS", { msg: `Buscando convênios federais no Transferegov...` });
 	await emitirConveniosTransferegov(cnpjLimpo, empresaId, sendEvent);
 	sendEvent("STATUS", { msg: `Varrendo Registro Aeronáutico Brasileiro (ANAC/RAB)...` });
-	await emitirAeronavesAnac(cnpjLimpo, empresaId, razaoSocial, sendEvent);
+	await emitirAeronavesAnac(cnpjLimpo, empresaId, sendEvent);
 }
 
 /** Nó da empresa. Pivô a partir do próprio nó (empresa declarada sem CNPJ): atualiza o mesmo nó, sem trocar o motivo. */
@@ -235,7 +194,7 @@ async function pivotarEmpresa(p: ParametrosPivo, sendEvent: any): Promise<void> 
 	const no = noDaEmpresa(r.dados, cnpjLimpo, p);
 	sendEvent("NODE_NOVO", no);
 	emitirQsa(r.dados.qsa ?? [], no.id, cnpjLimpo, sendEvent);
-	await executarVarreduraGovFederal(cnpjLimpo, no.id, r.dados.razao_social || "", sendEvent);
+	await executarVarreduraGovFederal(cnpjLimpo, no.id, sendEvent);
 	sendEvent("DONE", { msg: `Expansão de Grafo concluída.` });
 }
 

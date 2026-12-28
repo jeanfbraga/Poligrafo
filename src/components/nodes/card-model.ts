@@ -120,12 +120,41 @@ function despesa(d: Dados): Parcial {
 	};
 }
 
+/** Aeronave do registro da ANAC: bem registrado, sem valor (`ano` marca também os dossiês guardados). */
+export function ehAeronave(d: Dados): boolean {
+	return d.registro === "AERONAVE" || d.ano === "RAB/ANAC";
+}
+
+function aeronave(d: Dados): Parcial {
+	const matricula = primeiro(d.codigo, "—");
+	return {
+		tag: "Aeronave registrada",
+		sub: primeiro(d.objeto),
+		chave: { label: "Matrícula", valor: matricula, dica: primeiro(d.situacao), curto: matricula },
+		campos: comValor([
+			campo("Proprietário", primeiro(d.proprietario), { wide: true }),
+			campo("Modelo", primeiro(d.modelo)),
+			campo("Fabricante", primeiro(d.fabricante)),
+		]),
+		motivo: primeiro(d.motivo_ia),
+		fonte: "ANAC · Registro Aeronáutico",
+	};
+}
+
+/** Sem valor na fonte (ou zero) é "não informado", nunca R$ 0,00. */
+function chaveDoContrato(d: Dados): ModeloCard["chave"] {
+	const dica = dataBR(d.dataDocumento);
+	if (!d.valor) return { label: "Valor", valor: "Não informado", dica, curto: "—" };
+	return { label: "Valor", valor: brl(d.valor), dica, curto: brlCurto(d.valor) };
+}
+
 function contrato(d: Dados): Parcial {
+	if (ehAeronave(d)) return aeronave(d);
 	const ehEmenda = String(d.label ?? "").startsWith("EMENDA");
 	return {
 		tag: ehEmenda ? "Emenda parlamentar" : "Contrato federal",
 		sub: primeiro(d.objeto),
-		chave: { label: "Valor", valor: brl(d.valor), dica: dataBR(d.dataDocumento), curto: brlCurto(d.valor) },
+		chave: chaveDoContrato(d),
 		campos: comValor([campo("Código", primeiro(d.codigo), { chip: true }), campo("Fornecedor", primeiro(d.nomeFornecedor), { wide: true })]),
 		motivo: d.codigo === "TSE-BENS" ? "" : primeiro(d.motivo_ia),
 		fonte: primeiro(d.fonte, "PNCP"),

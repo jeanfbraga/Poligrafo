@@ -2,40 +2,29 @@
  * Consultas sobre o político e as empresas ligadas a ele: aeronaves (ANAC/RAB),
  * financiamentos do BNDES, certidões do TCU/CNJ/CGU e Emendas PIX recebidas diretamente.
  */
-import { buscarAeronavesProprietario } from "@/services/integrations/anac/client";
+import { noAeronave } from "@/services/core/no-aeronave";
+import { type AnacRab, aeronavesDaEmpresa, aeronavesDaPessoa } from "@/services/integrations/anac/client";
 import { buscarOperacoesBNDES } from "@/services/integrations/bndes/client";
 import { buscarCertidaoTCU } from "@/services/integrations/tcu/client";
 import { buscarEmendasPorCNPJ } from "@/services/integrations/transferegov/client";
-import { type Investigacao, naMalha, status } from "./contexto";
+import { type Investigacao, naMalha, nomesDoPolitico, status } from "./contexto";
 
 /* ----------------------------------- ANAC ----------------------------------- */
 
-function noAeronave(inv: Investigacao, anv: any, alvo: string) {
-	return {
-		id: `anac-${anv.prefixo || Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
-		type: "CONTRATO" as const,
-		_origemId: inv.pessoaId,
-		data: {
-			label: `AERONAVE ${anv.prefixo || "N/I"}`,
-			objeto: `Proprietário: ${anv.proprietario_nome || alvo} | Modelo: ${anv.modelo || "N/I"} | Fabricante: ${anv.fabricante || "N/I"} | Status: ${anv.situacao || "N/I"}`,
-			valor: 0,
-			codigo: anv.prefixo || "ANAC",
-			ano: "RAB/ANAC",
-		},
-	};
+function emitirAeronaves(inv: Investigacao, lista: AnacRab[], dono: string): void {
+	if (lista.length === 0) return;
+	status(inv, `[ANAC] ${lista.length} aeronave(s) registrada(s) em nome de ${dono}.`);
+	for (const a of lista) naMalha(inv, noAeronave("anac", inv.pessoaId, a));
 }
 
-async function aeronavesDe(inv: Investigacao, alvo: string): Promise<void> {
-	const aeronaves = await buscarAeronavesProprietario(alvo);
-	if (aeronaves.length === 0) return;
-	status(inv, `[ANAC] ${aeronaves.length} aeronave(s) localizada(s) vinculada(s) a "${alvo}"!`);
-	for (const anv of aeronaves) naMalha(inv, noAeronave(inv, anv, alvo));
-}
-
-/** E. ANAC/RAB: aeronaves no nome do político ou das empresas dele, em paralelo. */
+/** E. ANAC/RAB: aeronaves do político (CPF e nome completo) e das empresas dele (CNPJ), em paralelo. */
 export async function aeronaves(inv: Investigacao, cnpjs: string[]): Promise<void> {
-	status(inv, "Varrendo Registro Aeronáutico Brasileiro (ANAC/RAB) por aeronaves vinculadas em paralelo...");
-	await Promise.allSettled([inv.dep.nome, ...cnpjs].map((alvo) => aeronavesDe(inv, alvo)));
+	status(inv, "Consultando o Registro Aeronáutico Brasileiro (ANAC) pelo CPF do político e pelo CNPJ das empresas dele...");
+	const daPessoa = aeronavesDaPessoa(inv.identidade.cpf, nomesDoPolitico(inv));
+	await Promise.all([
+		daPessoa.then((lista) => emitirAeronaves(inv, lista, inv.dep.nome)),
+		...cnpjs.map(async (cnpj) => emitirAeronaves(inv, await aeronavesDaEmpresa(cnpj), `empresa ${cnpj}`)),
+	]);
 }
 
 /* ----------------------------------- BNDES ---------------------------------- */

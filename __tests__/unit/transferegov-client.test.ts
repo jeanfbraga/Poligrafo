@@ -116,7 +116,7 @@ describe('buscarEmendasPorAutor', () => {
 
     // Verifica que usou filtro ilike
     const calledUrl = mockFetch.mock.calls[0][0] as string;
-    expect(calledUrl).toContain('nome_parlamentar_emenda_plano_acao=ilike.*CLEBER+VERDE*');
+    expect(calledUrl).toContain('nome_parlamentar_emenda_plano_acao=ilike.CLEBER+VERDE&');
   });
 
   it('deve filtrar por ano quando fornecido', async () => {
@@ -289,14 +289,14 @@ describe('gerarResumoEmendasPIX', () => {
   });
 
   it('deve paginar até encontrar página vazia', async () => {
-    // Página 1: 15 resultados (tamanho máximo → continua)
-    const pag1 = Array(15).fill(null).map((_, i) => ({
+    // Página 1: 200 resultados (tamanho máximo → continua)
+    const pag1 = Array(200).fill(null).map((_, i) => ({
       ...EMENDA_RAW_1,
       id_plano_acao: 1000 + i,
       valor_custeio_plano_acao: 100000,
       valor_investimento_plano_acao: 0,
     }));
-    // Página 2: 3 resultados (< 15 → para)
+    // Página 2: 2 resultados (< 200 → para)
     const pag2 = [EMENDA_RAW_2, EMENDA_RAW_3];
 
     mockFetch
@@ -305,7 +305,7 @@ describe('gerarResumoEmendasPIX', () => {
 
     const resumo = await gerarResumoEmendasPIX('CLEBER VERDE');
 
-    expect(resumo.totalEmendas).toBe(17); // 15 + 2
+    expect(resumo.totalEmendas).toBe(202); // 200 + 2
     expect(mockFetch).toHaveBeenCalledTimes(2);
   });
 

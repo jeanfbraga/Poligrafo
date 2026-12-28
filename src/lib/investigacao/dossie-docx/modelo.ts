@@ -3,7 +3,7 @@
    Cada achado passa pelo mesmo construirCard do canvas/inspetor, então
    título, valor-chave, campos, fonte e nível de risco batem com o app.
    ========================================================================== */
-import { construirCard, type ModeloCard } from "@/components/nodes/card-model";
+import { construirCard, ehAeronave, type ModeloCard } from "@/components/nodes/card-model";
 import { tipoDoNo } from "@/components/nodes/node-types";
 import { numeroSeguro } from "@/lib/format";
 import { fontesDoAchado, type IdentificacaoPolitico, type PayloadExportacao } from "../exportacao";
@@ -70,7 +70,8 @@ const PESO_RISCO: Record<Risco, number> = { crit: 2, warn: 1, ok: 0 };
 
 export const MAX_DESTAQUES = 5;
 
-function categoriaDe(type: string): string {
+function categoriaDe(type: string, d: Dados): string {
+	if (type === "CONTRATO" && ehAeronave(d)) return "Aeronaves registradas";
 	if (CATEGORIAS[type]) return CATEGORIAS[type];
 	return type ? tipoDoNo(type).tag : "Outros registros";
 }
@@ -88,7 +89,7 @@ function achadoDe(d: Dados): Omit<Achado, "id"> {
 	const type = String(d.type ?? "");
 	const card = construirCard(type, d);
 	return {
-		categoria: categoriaDe(type),
+		categoria: categoriaDe(type, d),
 		card,
 		analise: type === "EMENDA" ? textoDe(d.motivo_ia, card.motivo) : card.motivo,
 		valor: valorDe(type, d),

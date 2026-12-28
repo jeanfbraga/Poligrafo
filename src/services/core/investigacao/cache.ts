@@ -10,6 +10,17 @@ import { isNodeBemLegado, reidratarPessoaCacheSeNecessario } from "./reidratacao
 
 const UM_DIA_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * Dossiê gravado antes disto não é reaproveitado: podia trazer emendas e aeronaves de homônimos
+ * (corrigido em 28/12/2026). Avançar a data quando uma correção mudar o que entra no dossiê.
+ */
+const REFEITO_DESDE_MS = Date.parse("2026-12-28T18:00:00Z");
+
+/** Dossiês das últimas 24 h, nunca anteriores à última correção. */
+export function inicioDoCache(agora = Date.now()): string {
+	return new Date(Math.max(agora - UM_DIA_MS, REFEITO_DESDE_MS)).toISOString();
+}
+
 function dossieCompleto(grafo: any): boolean {
 	return Boolean(grafo && Array.isArray(grafo.nodes) && grafo.nodes.length > 0 && grafo.partial !== true);
 }
@@ -49,8 +60,7 @@ export async function restaurarDoCache(e: Execucao): Promise<boolean> {
 	const chave = chaveCachePesquisa(e.p.nomeParaBusca, ref);
 	try {
 		if (!podeLerCachePesquisas()) return false;
-		const desde = new Date(Date.now() - UM_DIA_MS).toISOString();
-		const cacheData = await lerCachePesquisa(supabaseAdmin as never, chave, ref, desde);
+		const cacheData = await lerCachePesquisa(supabaseAdmin as never, chave, ref, inicioDoCache());
 		if (!dossieCompleto(cacheData?.grafo_dados)) return false;
 		await restaurar(e, cacheData!.grafo_dados, chave);
 		return true;
