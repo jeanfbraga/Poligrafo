@@ -265,15 +265,6 @@ const federais: Sonda[] = [
 		`https://api.transferegov.gestao.gov.br/convenios?cnpj_convenente=${CNPJ_PREF_SP}`,
 		{ avaliar: (_c, res) => avaliarEndpointSuspeito(res.status) },
 	)),
-	sonda("dou-busca", "federal", "DOU — busca in.gov.br", "nomeações (Fase 4)", get(
-		"https://www.in.gov.br/consulta/-/buscar/dou?q=nomear&s=do2&delta=1",
-		{
-			headers: { Accept: "text/html", Referer: "https://www.in.gov.br/consulta" },
-			avaliar: (c, res) => (res.ok && String(c).includes("BuscaDouPortlet_params")
-				? vereditoStatus(res)
-				: { estado: "FALHA", detalhe: `HTTP ${res.status} sem bloco de resultados` }),
-		},
-	)),
 	sonda("denasus", "federal", "DENASUS — portal gov.br", "auditorias SUS", get(
 		"https://www.gov.br/saude/pt-br/composicao/denasus",
 		{ headers: { Accept: "text/html" }, avaliar: statusOk },

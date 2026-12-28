@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { citacaoNoDiarioMunicipal, citacaoNoDou } from "../../src/app/api/investigar/scrapers/osint-societario";
+import { citacaoNoDiarioMunicipal } from "../../src/app/api/investigar/scrapers/osint-societario";
 import { achadoParaNo, emitirCruzamentos } from "../../src/services/cruzamentos";
 import {
 	alvoDoGabinete,
@@ -268,10 +268,8 @@ describe("emitirCruzamentos com o gabinete", () => {
 
 describe("sócios citados em diário oficial: contexto, não acusação", () => {
 	it("o texto avisa que pode ser homônimo e não fala em nepotismo", () => {
-		const dou = citacaoNoDou({ tipoPublicacao: "Portaria", orgao: "Ministério X" });
 		const qd = citacaoNoDiarioMunicipal({ territory_name: "Cuiabá", excerpts: ["nomeia FULANO para o cargo"] });
-		expect(dou).toBe("[DOU] Publicação com o mesmo nome (busca pelo nome; pode ser homônimo): Portaria — Ministério X.");
 		expect(qd).toBe('[QUERIDO DIÁRIO] Citação com o mesmo nome em Cuiabá (busca pelo nome; pode ser homônimo). Trecho: "nomeia FULANO para o cargo..."');
-		expect(`${dou} ${qd}`).not.toMatch(/nepotismo|laranja/i);
+		expect(qd).not.toMatch(/nepotismo|laranja/i);
 	});
 });

@@ -1,7 +1,6 @@
 import { cnpjValido } from "@/lib/documento";
 import { buscarContratosPorFornecedor } from "@/services/integrations/contratos/fornecedor";
 import { buscarSancoesEmpresa } from "@/services/integrations/transparencia/sancoes-empresa";
-import { buscarNomeacoesDOU } from "@/services/integrations/dou/client";
 import { buscarDiariosMunicipais } from "@/services/integrations/dou/queridodiario";
 import { buscarDadosCnpj } from "@/services/integrations/receita/cnpj";
 import { buscarConveniosTransferegov } from "./osint-contratos";
@@ -77,34 +76,22 @@ export async function investigarFornecedorNivelHard(cnpj: string) {
 }
 
 /**
- * Citação do sócio no DOU ou num diário municipal: só CONTEXTO, sem nota. A busca é
+ * Citação do sócio num diário municipal: só CONTEXTO, sem nota. A busca é
  * pelo nome, em todo o país: pode ser homônimo. Antes, qualquer portaria com o mesmo
  * nome virava "Nepotismo/Laranja detectado" (nota 90) e o nome igual a um servidor da
  * CMRJ virava "alerta de nepotismo" (nota 100). Parentesco e vínculo só com prova:
  * services/cruzamentos (gabinete.ts, socios.ts).
+ *
+ * O DOU saiu em 28/12/2026: o site da Imprensa Nacional não permite robôs (robots.txt).
+ * O caminho oficial para automação é o INLABS — nota 6 do Obsidian.
  */
 export const AVISO_HOMONIMO = "busca pelo nome; pode ser homônimo";
-
-export function citacaoNoDou(pub: any): string {
-	const tipo = pub?.tipoPublicacao || pub?.titulo || "publicação";
-	const orgao = pub?.orgao || "órgão federal";
-	return `[DOU] Publicação com o mesmo nome (${AVISO_HOMONIMO}): ${tipo} — ${orgao}.`;
-}
 
 export function citacaoNoDiarioMunicipal(gazette: any): string {
 	const cidade = gazette?.territory_name || "município";
 	const primeiro = gazette?.excerpts?.[0];
 	const trecho = typeof primeiro === "string" ? ` Trecho: "${primeiro.substring(0, 150)}..."` : "";
 	return `[QUERIDO DIÁRIO] Citação com o mesmo nome em ${cidade} (${AVISO_HOMONIMO}).${trecho}`;
-}
-
-async function checarDouSocio(nomeSocio: string): Promise<string> {
-	try {
-		const pub = (await buscarNomeacoesDOU(nomeSocio, "ANO"))?.publicacoes?.[0];
-		return pub ? citacaoNoDou(pub) : "";
-	} catch {
-		return "";
-	}
 }
 
 async function checarDiariosMunicipaisSocio(nomeSocio: string): Promise<string> {
@@ -114,11 +101,6 @@ async function checarDiariosMunicipaisSocio(nomeSocio: string): Promise<string> 
 	} catch {
 		return "";
 	}
-}
-
-async function analisarSocio(nomeSocio: string): Promise<{ motivo?: string }> {
-	const [dou, diario] = await Promise.all([checarDouSocio(nomeSocio), checarDiariosMunicipaisSocio(nomeSocio)]);
-	return { motivo: [dou, diario].filter(Boolean).join(" ") || undefined };
 }
 
 function emitirNodeEmpresa(
@@ -150,7 +132,7 @@ async function processarListaSocios(
 	const limitados = qsa.slice(0, 5);
 	for (let i = 0; i < limitados.length; i++) {
 		const socio = limitados[i];
-		const analise = await analisarSocio(socio.nome_socio || "");
+		const citacao = await checarDiariosMunicipaisSocio(socio.nome_socio || "");
 
 		sendEvent("NODE_NOVO", {
 			id: `socio-${docLimpo}-${i}`,
@@ -160,7 +142,7 @@ async function processarListaSocios(
 			data: {
 				label: socio.nome_socio || "Sócio",
 				cargo: socio.qualificacao_socio || "Sócio",
-				motivo_ia: analise.motivo,
+				motivo_ia: citacao || undefined,
 			},
 		});
 	}
