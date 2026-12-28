@@ -40,8 +40,9 @@ async function downloadZipForBase(baseName: string): Promise<{ zipPath: string, 
         fs.mkdirSync(TEMP_DIR, { recursive: true });
     }
 
-    // Tenta baixar a partir de D-1 até D-10 para lidar com finais de semana e feriados da CGU
-    for (let offset = 1; offset <= 10; offset++) {
+    // De hoje até D-10 (fins de semana e feriados). Começa por hoje porque a CGU guarda só o
+    // arquivo mais novo: publicado o do dia, os anteriores somem.
+    for (let offset = 0; offset <= 10; offset++) {
         const dateStr = getDownloadDate(offset);
         const zipPath = path.join(TEMP_DIR, `${baseName}_${dateStr}.zip`);
         
