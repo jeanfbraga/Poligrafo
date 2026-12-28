@@ -35,8 +35,8 @@ async function avaliarConvenios(
 		const convenios = await buscarConveniosTransferegov(cnpjLimpo);
 		if (convenios && convenios.valorTotal > 0) {
 			return {
-				alerta: `[TRANSFEREGOV] Recebedor de ${convenios.quantidade} Convênio(s) Federal(is). Total: R$ ${convenios.valorTotal.toLocaleString("pt-BR")}`,
-				penalidade: 30,
+				alerta: `[CGU] Recebedor de ${convenios.descricao}. Total: R$ ${convenios.valorTotal.toLocaleString("pt-BR")}`,
+				penalidade: 10,
 			};
 		}
 	} catch {}

@@ -161,7 +161,8 @@ CREATE TABLE IF NOT EXISTS public.pesquisas (
     created_at    TIMESTAMPTZ DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_pesquisas_termo
+-- Chave da gravação do dossiê (upsert por termo_busca): sem ela o cache de 24 h não é salvo.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_pesquisas_termo
     ON public.pesquisas (termo_busca);
 CREATE INDEX IF NOT EXISTS idx_pesquisas_atualizado
     ON public.pesquisas (atualizado_em DESC);
@@ -285,6 +286,8 @@ END $$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- 1.4 tse_bens_historico — Bens declarados ao TSE (resolução de CPF)
+-- APOSENTADA (scripts/sql/migracao_principal_aposenta_tse_bens_historico.sql):
+-- os bens vêm de tse_bens (seção 1.23). Mantida aqui só para restauração.
 -- ─────────────────────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS public.tse_bens_historico (
     id              BIGSERIAL PRIMARY KEY,
@@ -837,18 +840,10 @@ END $$;
 
 
 -- ═══════════════════════════════════════════════════════════════════════════════
--- FIM DO SCHEMA
+-- PERFIL DOS DEPUTADOS
 -- ═══════════════════════════════════════════════════════════════════════════════
--- Após executar este script, popule as tabelas usando os ETLs:
---   npx tsx scripts/etl/ceap-sync.ts        → CEAP (despesas federais)
---   npx tsx scripts/etl/frequencia-sync.ts   → Frequência em sessões
---   npx tsx scripts/etl/votacoes-sync.ts     → Participação em votações
---   npx tsx scripts/etl/emendas-pix-sync.ts  → Emendas PIX
---   npx tsx scripts/etl/tse-sync-real.ts     → Bens TSE
---   npx tsx scripts/etl/fotos-sync.ts        → Fotos dos parlamentares
---   npm run sync:spu                         → Imóveis da União
---   npx tsx scripts/etl/sync-cmrj-servidores.ts → Servidores CMRJ
---   npx tsx scripts/etl/cmrj_cotas_etl.ts    → Cotas CMRJ (requer Playwright)
+-- Depois de executar este script, popule as tabelas com as cargas listadas no README
+-- ("Popule os dados com ETLs"). A primeira é a de eleitos, que alimenta a busca por nome.
 
 -- ----------------------------------------------------------------------------------------------------
 -- 1.15 camara_perfil_politico_cache
@@ -985,6 +980,8 @@ CREATE TABLE IF NOT EXISTS public.camara_servidores_gabinete (
     periodo TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_servidores_deputado ON public.camara_servidores_gabinete (deputado_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_servidores_gabinete_vinculo
+    ON public.camara_servidores_gabinete (deputado_id, upper(nome), coalesce(cargo, ''), coalesce(periodo, ''));
 
 ALTER TABLE public.camara_servidores_gabinete ENABLE ROW LEVEL SECURITY;
 DO $$ BEGIN
@@ -1036,6 +1033,236 @@ END $$;
 DO $$ BEGIN
     ALTER TABLE public.camara_producao_legislativa ADD CONSTRAINT fk_producao_perfil FOREIGN KEY (id_deputado) REFERENCES public.camara_perfil_politico_cache(id_deputado) ON DELETE CASCADE;
 EXCEPTION WHEN duplicate_object THEN null;
+END $$;
+
+-- =====================================================================
+-- TABELAS DA INVESTIGAÇÃO (eleitos, bens, campanha, sócios, cota agrupada, assembleias)
+-- =====================================================================
+-- Em produção ficam no segundo projeto Supabase (Banco de Perfil). Com um projeto só, ficam aqui.
+-- Várias guardam CPF: nenhuma tem leitura pública, só a chave de serviço lê.
+
+-- ----------------------------------------------------------------------------------------------------
+-- 1.22 tse_eleitos — Eleitos e suplentes (base da busca por nome). Carga: npm run sync:tse-eleitos
+-- ----------------------------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.tse_eleitos (
+    id                  BIGSERIAL PRIMARY KEY,
+    sq_candidato        TEXT NOT NULL,
+    ano_eleicao         INTEGER NOT NULL,
+    cd_cargo            TEXT NOT NULL,          -- 1 pres., 3 gov., 5 sen., 6 dep. fed., 7 dep. est., 8 distrital, 11 pref., 13 ver.
+    ds_cargo            TEXT,
+    sg_uf               TEXT NOT NULL,
+    sg_ue               TEXT,                   -- código TSE da unidade eleitoral (município ou UF)
+    nm_ue               TEXT,                   -- nome do município (ou da UF)
+    municipio_slug      TEXT,                   -- "sao-paulo" (mesmo slug das refs municipais)
+    cd_municipio_ibge   TEXT,                   -- via mapa TSE↔IBGE (resultados.tse.jus.br)
+    nm_candidato        TEXT NOT NULL,
+    nm_urna_candidato   TEXT,
+    nr_cpf_candidato    TEXT,                   -- só com dígito verificador válido; senão NULL
+    sg_partido          TEXT,
+    ds_sit_tot_turno    TEXT,                   -- ELEITO, ELEITO POR QP, ELEITO POR MÉDIA, SUPLENTE
+    nomes_busca         TEXT NOT NULL,          -- nome + nome de urna, sem acento e em minúsculas
+    cpf_fonte           TEXT,                   -- de onde veio o CPF quando não é do próprio arquivo
+    atualizado_em       TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()),
+    CONSTRAINT tse_eleitos_sq_ano UNIQUE (sq_candidato, ano_eleicao)
+);
+
+CREATE INDEX IF NOT EXISTS idx_tse_eleitos_nomes_trgm ON public.tse_eleitos USING gin (nomes_busca gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_tse_eleitos_cpf ON public.tse_eleitos (nr_cpf_candidato) WHERE nr_cpf_candidato IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_tse_eleitos_uf_cargo ON public.tse_eleitos (sg_uf, cd_cargo);
+
+ALTER TABLE public.tse_eleitos ENABLE ROW LEVEL SECURITY;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'tse_eleitos_service' AND tablename = 'tse_eleitos') THEN
+        CREATE POLICY tse_eleitos_service ON public.tse_eleitos FOR ALL TO service_role USING (true) WITH CHECK (true);
+    END IF;
+END $$;
+ALTER TABLE public.tse_eleitos ADD COLUMN IF NOT EXISTS cpf_fonte TEXT;
+
+-- ----------------------------------------------------------------------------------------------------
+-- 1.23 tse_bens — Bens declarados ao TSE. Substitui tse_bens_historico. Carga: npm run sync:tse-bens
+-- ----------------------------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.tse_bens (
+    sq_candidato   TEXT NOT NULL,
+    ano_eleicao    INTEGER NOT NULL,
+    cpf            TEXT,                          -- da base de eleitos ou do arquivo de candidatos do ano
+    nome           TEXT NOT NULL,
+    cd_cargo       TEXT,
+    sg_uf          TEXT,
+    valor_total    NUMERIC NOT NULL DEFAULT 0,
+    bens           JSONB NOT NULL DEFAULT '[]',   -- [{ t: tipo, d: descrição, v: valor }] (chaves curtas: menos espaço)
+    atualizado_em  TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()),
+    PRIMARY KEY (sq_candidato, ano_eleicao)
+);
+
+CREATE INDEX IF NOT EXISTS idx_tse_bens_cpf ON public.tse_bens (cpf) WHERE cpf IS NOT NULL;
+
+ALTER TABLE public.tse_bens ENABLE ROW LEVEL SECURITY;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'tse_bens_service' AND tablename = 'tse_bens') THEN
+        CREATE POLICY tse_bens_service ON public.tse_bens FOR ALL TO service_role USING (true) WITH CHECK (true);
+    END IF;
+END $$;
+
+-- ----------------------------------------------------------------------------------------------------
+-- 1.24 tse_campanha_contas — Doadores e fornecedores de campanha. Substitui tse_doadores_cache. Carga: npm run sync:tse-campanha
+-- ----------------------------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.tse_campanha_contas (
+    id              BIGSERIAL PRIMARY KEY,
+    sq_candidato    TEXT NOT NULL,          -- liga com tse_eleitos.sq_candidato
+    ano_eleicao     INTEGER NOT NULL,
+    tipo            TEXT NOT NULL CHECK (tipo IN ('DOADOR', 'FORNECEDOR')),
+    documento       TEXT NOT NULL,          -- CPF (doador) ou CNPJ (fornecedor), só dígitos e válido
+    nome            TEXT,
+    valor_total     NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    quantidade      INTEGER NOT NULL DEFAULT 0,
+    origem          TEXT,                   -- origem da receita / tipo de despesa mais frequente
+    atualizado_em   TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()),
+    CONSTRAINT tse_campanha_contas_chave UNIQUE (sq_candidato, ano_eleicao, tipo, documento)
+);
+
+ALTER TABLE public.tse_campanha_contas ENABLE ROW LEVEL SECURITY;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'tse_campanha_contas_service' AND tablename = 'tse_campanha_contas') THEN
+        CREATE POLICY tse_campanha_contas_service ON public.tse_campanha_contas FOR ALL TO service_role USING (true) WITH CHECK (true);
+    END IF;
+END $$;
+
+-- ----------------------------------------------------------------------------------------------------
+-- 1.25 socios_politicos — Empresas de que o eleito é sócio (QSA da Receita). Carga: npm run sync:socios-politicos
+-- ----------------------------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.socios_politicos (
+    cpf_politico        TEXT NOT NULL,              -- CPF do eleito (tse_eleitos), só dígitos
+    cnpj_basico         TEXT NOT NULL,              -- 8 primeiros dígitos do CNPJ
+    cnpj                TEXT NOT NULL,              -- CNPJ da matriz (básico + 0001 + DV)
+    nome_politico       TEXT NOT NULL,              -- como no QSA, maiúsculas sem acento
+    razao_social        TEXT,
+    natureza_juridica   TEXT,
+    qualificacao_socio  TEXT,                       -- Sócio, Sócio-Administrador, Presidente...
+    data_entrada        DATE,
+    capital_social      NUMERIC(18, 2),
+    referencia          TEXT NOT NULL,              -- mês do arquivo da Receita (AAAA-MM)
+    atualizado_em       TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()),
+    PRIMARY KEY (cpf_politico, cnpj_basico)
+);
+
+CREATE INDEX IF NOT EXISTS idx_socios_politicos_nome ON public.socios_politicos (nome_politico);
+
+ALTER TABLE public.socios_politicos ENABLE ROW LEVEL SECURITY;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'socios_politicos_service' AND tablename = 'socios_politicos') THEN
+        CREATE POLICY socios_politicos_service ON public.socios_politicos FOR ALL TO service_role USING (true) WITH CHECK (true);
+    END IF;
+END $$;
+
+-- ----------------------------------------------------------------------------------------------------
+-- 1.26 ceap_fornecedores_ano — Cota da Câmara e do Senado somada por fornecedor. Carga: npm run sync:ceap-fornecedores
+-- ----------------------------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.ceap_fornecedores_ano (
+    casa            TEXT NOT NULL CHECK (casa IN ('CAMARA', 'SENADO')),
+    id_parlamentar  INTEGER NOT NULL,             -- id da Câmara (ideCadastro) ou código do senador
+    ano             INTEGER NOT NULL,
+    documento       TEXT NOT NULL,                -- CNPJ/CPF do fornecedor, só dígitos
+    tipo_despesa    TEXT NOT NULL,
+    fornecedor      TEXT,
+    valor_total     NUMERIC(14, 2) NOT NULL,
+    notas           INTEGER NOT NULL,
+    primeira_data   DATE,
+    ultima_data     DATE,
+    atualizado_em   TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()),
+    PRIMARY KEY (casa, id_parlamentar, ano, documento, tipo_despesa)
+);
+
+ALTER TABLE public.ceap_fornecedores_ano ENABLE ROW LEVEL SECURITY;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'ceap_fornecedores_ano_service' AND tablename = 'ceap_fornecedores_ano') THEN
+        CREATE POLICY ceap_fornecedores_ano_service ON public.ceap_fornecedores_ano FOR ALL TO service_role USING (true) WITH CHECK (true);
+    END IF;
+END $$;
+
+-- ----------------------------------------------------------------------------------------------------
+-- 1.27 pncp_contratos_cache — Contratos do PNCP por órgão, guardados pela própria investigação (sem carga)
+-- ----------------------------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.pncp_contratos_cache (
+    cnpj_orgao     TEXT PRIMARY KEY,                -- só dígitos
+    consultado_em  TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    total          INTEGER NOT NULL DEFAULT 0,
+    contratos      JSONB NOT NULL DEFAULT '[]'::jsonb
+);
+
+CREATE INDEX IF NOT EXISTS idx_pncp_contratos_cache_consultado ON public.pncp_contratos_cache (consultado_em);
+
+ALTER TABLE public.pncp_contratos_cache ENABLE ROW LEVEL SECURITY;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'pncp_contratos_cache_service' AND tablename = 'pncp_contratos_cache') THEN
+        CREATE POLICY pncp_contratos_cache_service ON public.pncp_contratos_cache FOR ALL TO service_role USING (true) WITH CHECK (true);
+    END IF;
+END $$;
+
+-- ----------------------------------------------------------------------------------------------------
+-- 1.28 alesp_despesas — Despesas de gabinete da ALESP. Carga: npm run sync:alesp
+-- ----------------------------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.alesp_despesas (
+    id            BIGSERIAL PRIMARY KEY,
+    matricula     TEXT NOT NULL,
+    deputado      TEXT NOT NULL,
+    ano           INTEGER NOT NULL,
+    mes           INTEGER NOT NULL,
+    tipo          TEXT NOT NULL,
+    fornecedor    TEXT,
+    documento     TEXT NOT NULL DEFAULT '',
+    valor         NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    quantidade    INTEGER NOT NULL DEFAULT 1,
+    atualizado_em TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()),
+    CONSTRAINT alesp_despesas_chave UNIQUE (matricula, ano, mes, tipo, documento)
+);
+
+-- Lista de deputados (para achar a matrícula pelo nome sem baixar 80 mil linhas).
+CREATE OR REPLACE VIEW public.alesp_deputados AS
+SELECT matricula, max(deputado) AS deputado, min(ano) AS primeiro_ano, max(ano) AS ultimo_ano,
+       max(make_date(ano, greatest(least(coalesce(mes, 1), 12), 1), 1)) AS ultimo_mes
+  FROM public.alesp_despesas
+ GROUP BY matricula;
+
+ALTER TABLE public.alesp_despesas ENABLE ROW LEVEL SECURITY;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'alesp_despesas_service' AND tablename = 'alesp_despesas') THEN
+        CREATE POLICY alesp_despesas_service ON public.alesp_despesas FOR ALL TO service_role USING (true) WITH CHECK (true);
+    END IF;
+END $$;
+
+-- ----------------------------------------------------------------------------------------------------
+-- 1.29 alerj_despesas — Despesas de gabinete da ALERJ. Carga: npm run sync:alerj
+-- ----------------------------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.alerj_despesas (
+    lancamento_id     BIGINT PRIMARY KEY,           -- id do lançamento no DOCIGP
+    deputado_id       INTEGER NOT NULL,             -- id do deputado no DOCIGP
+    deputado          TEXT NOT NULL,                -- "Nome Civil (Apelido)"
+    ano               INTEGER NOT NULL,
+    mes               INTEGER NOT NULL,
+    data              DATE,
+    valor             NUMERIC(14, 2) NOT NULL,      -- gasto (valor positivo)
+    objeto            TEXT,
+    centro_custo      TEXT,
+    documento         TEXT NOT NULL DEFAULT '',     -- CPF/CNPJ do fornecedor, só dígitos
+    fornecedor        TEXT,
+    numero_documento  TEXT,
+    qtd_documentos    INTEGER NOT NULL DEFAULT 0,
+    atualizado_em     TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_alerj_despesas_deputado ON public.alerj_despesas (deputado_id, ano);
+
+CREATE OR REPLACE VIEW public.alerj_deputados AS
+SELECT deputado_id, max(deputado) AS deputado, min(ano) AS primeiro_ano, max(ano) AS ultimo_ano,
+       max(make_date(ano, greatest(least(coalesce(mes, 1), 12), 1), 1)) AS ultimo_mes
+  FROM public.alerj_despesas
+ GROUP BY deputado_id;
+
+ALTER TABLE public.alerj_despesas ENABLE ROW LEVEL SECURITY;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'alerj_despesas_service' AND tablename = 'alerj_despesas') THEN
+        CREATE POLICY alerj_despesas_service ON public.alerj_despesas FOR ALL TO service_role USING (true) WITH CHECK (true);
+    END IF;
 END $$;
 
 -- =====================================================================

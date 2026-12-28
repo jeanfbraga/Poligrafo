@@ -1,12 +1,14 @@
 import { buscarContratosPorFornecedor } from "@/services/integrations/contratos/fornecedor";
-import { buscarConveniosEntidade } from "@/services/integrations/transparencia/convenios-client";
+import { buscarConveniosTransferegov } from "@/app/api/investigar/scrapers/osint-contratos";
+import { cargosDosSocios } from "@/services/integrations/transparencia/cargos-publicos";
 import { buscarSancoesEmpresa } from "@/services/integrations/transparencia/sancoes-empresa";
 import { NextResponse } from "next/server";
 import { checkRateLimit } from "@/lib/api-rate-limit";
+import { type CargoPublico, descreverCargo } from "@/lib/cargos-publicos";
 import { documentoFormatado } from "@/lib/format";
 import { resolverCnpjDaEmpresa } from "@/services/core/empresas-declaradas";
 import { noAeronave } from "@/services/core/no-aeronave";
-import { type EmpresaQsa, nomesDeReferencia } from "@/services/core/socio-confirmacao";
+import { type EmpresaQsa, nomesDeReferencia, type SocioQsa } from "@/services/core/socio-confirmacao";
 import { aeronavesDaEmpresa } from "@/services/integrations/anac/client";
 import { buscarDadosCnpj } from "@/services/integrations/receita/cnpj";
 
@@ -55,15 +57,25 @@ async function cnpjPeloNome(p: ParametrosPivo, sendEvent: any): Promise<string |
 	return achado?.cnpj ?? null;
 }
 
-function emitirQsa(qsa: any[], empresaId: string, cnpjLimpo: string, sendEvent: any) {
+/** Só com nome completo e CPF conferidos (cargos-publicos.ts): contexto, sem nota de risco. */
+function dadosDoCargoPublico(cargos: CargoPublico[] | undefined) {
+	if (!cargos) return {};
+	return {
+		cargosPublicos: cargos.map(descreverCargo),
+		motivo_ia: "Este sócio ocupa ou ocupou cargo público, segundo o cadastro da CGU (nome completo e CPF conferidos). Isso, sozinho, não indica irregularidade.",
+	};
+}
+
+async function emitirQsa(qsa: SocioQsa[], empresaId: string, cnpjLimpo: string, sendEvent: any) {
 	if (!Array.isArray(qsa) || qsa.length === 0) return;
-	sendEvent("STATUS", { msg: `Extraindo Quadro de Sócios e Administradores (QSA)...` });
-	qsa.forEach((socio: any, idx: number) => {
+	sendEvent("STATUS", { msg: `Extraindo Quadro de Sócios e Administradores (QSA) e conferindo cargos públicos na CGU...` });
+	const cargos = await cargosDosSocios(qsa);
+	qsa.forEach((socio, idx) => {
 		sendEvent("NODE_NOVO", {
 			id: `socio-${cnpjLimpo}-${idx}-${Date.now()}`,
 			type: "SOCIO",
 			_origemId: empresaId,
-			data: { label: socio.nome_socio, cargo: socio.qualificacao_socio, faixaEtaria: socio.faixa_etaria },
+			data: { label: socio.nome_socio, cargo: socio.qualificacao_socio, faixaEtaria: socio.faixa_etaria, ...dadosDoCargoPublico(cargos.get(socio)) },
 		});
 	});
 }
@@ -114,23 +126,22 @@ async function emitirSancoesCgu(cnpjLimpo: string, empresaId: string, apiKey: st
 
 async function emitirConveniosTransferegov(cnpjLimpo: string, empresaId: string, sendEvent: any) {
 	try {
-		// Convênios pelo Portal da Transparência (o /convenios do TransfereGov responde 404).
-		const convData = await buscarConveniosEntidade(cnpjLimpo);
-		if (convData.length === 0) return;
-		const valorTotal = convData.reduce((acc: number, c) => acc + (Number(c.valorGlobal) || 0), 0);
+		const convenios = await buscarConveniosTransferegov(cnpjLimpo);
+		if (!convenios) return;
+		const { descricao, valorTotal, periodo } = convenios;
 		sendEvent("STATUS", {
-			msg: `[ATENÇÃO] ${convData.length} convênio(s) federal(is). Valor total: R$ ${valorTotal.toLocaleString("pt-BR")}`,
+			msg: `${descricao} na CGU. Valor somado: R$ ${valorTotal.toLocaleString("pt-BR")}`,
 		});
 		sendEvent("NODE_NOVO", {
 			id: `convenio-drill-${cnpjLimpo}-${Date.now()}`,
 			type: "CONTRATO",
 			_origemId: empresaId,
 			data: {
-				label: `Convênio Transferegov`,
-				objeto: `${convData.length} convênio(s) federal(is)`,
+				label: "Convênios federais",
+				objeto: descricao,
 				valor: valorTotal,
 				codigo: cnpjLimpo,
-				ano: "Atual",
+				ano: periodo,
 			},
 		});
 	} catch (_e) {}
@@ -153,7 +164,7 @@ async function executarVarreduraGovFederal(
 	await emitirContratosCompras(cnpjLimpo, empresaId, sendEvent);
 	sendEvent("STATUS", { msg: `Verificando cadastro de Sancionados/Inidôneos na CGU...` });
 	await emitirSancoesCgu(cnpjLimpo, empresaId, apiKey, sendEvent);
-	sendEvent("STATUS", { msg: `Buscando convênios federais no Transferegov...` });
+	sendEvent("STATUS", { msg: `Buscando convênios federais no Portal da Transparência...` });
 	await emitirConveniosTransferegov(cnpjLimpo, empresaId, sendEvent);
 	sendEvent("STATUS", { msg: `Varrendo Registro Aeronáutico Brasileiro (ANAC/RAB)...` });
 	await emitirAeronavesAnac(cnpjLimpo, empresaId, sendEvent);
@@ -193,7 +204,7 @@ async function pivotarEmpresa(p: ParametrosPivo, sendEvent: any): Promise<void> 
 	}
 	const no = noDaEmpresa(r.dados, cnpjLimpo, p);
 	sendEvent("NODE_NOVO", no);
-	emitirQsa(r.dados.qsa ?? [], no.id, cnpjLimpo, sendEvent);
+	await emitirQsa(r.dados.qsa ?? [], no.id, cnpjLimpo, sendEvent);
 	await executarVarreduraGovFederal(cnpjLimpo, no.id, sendEvent);
 	sendEvent("DONE", { msg: `Expansão de Grafo concluída.` });
 }

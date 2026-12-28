@@ -7,6 +7,7 @@ import { ChipScore } from "@/components/nodes/NodeCard";
 import { PixelIcon } from "@/components/pixel/PixelIcon";
 import type { ResumoCota as ResumoCotaDados } from "@/lib/investigacao/cota";
 import type { DossieNode } from "@/lib/investigacao/dossie-state";
+import { PESO_RISCO } from "@/lib/investigacao/risco";
 import { tituloCaso } from "@/lib/texto";
 import { MIME_EVIDENCIA } from "./DossieCanvas";
 import { ResumoCota } from "./ResumoCota";
@@ -19,7 +20,7 @@ export function filtrarAchados(nodes: DossieNode[], filtro: FiltroRisco): Dossie
 		.filter((n) => n.type !== "PESSOA")
 		.map((n) => ({ n, m: construirCard(n.type ?? "", n.data) }))
 		.filter(({ m }) => filtro === "all" || m.risco === filtro)
-		.sort((a, b) => (b.m.score ?? -1) - (a.m.score ?? -1) || a.m.titulo.localeCompare(b.m.titulo))
+		.sort((a, b) => PESO_RISCO[b.m.risco] - PESO_RISCO[a.m.risco] || (b.m.score ?? -1) - (a.m.score ?? -1) || a.m.titulo.localeCompare(b.m.titulo))
 		.map(({ n }) => n);
 }
 

@@ -155,18 +155,19 @@ function mapearRegistroCgu(record: any, tipo: string) {
 async function salvarLoteCgu(batch: any[], tipo: string): Promise<void> {
     if (batch.length === 0) return;
     const { error } = await supabaseAdmin.from('cgu_sancoes_cache').insert(batch);
-    if (error) console.error(`[CGU SYNC] Erro ao inserir lote de ${tipo}:`, error.message);
+    if (error) throw new Error(`erro ao inserir lote de ${tipo}: ${error.message}`);
 }
 
-async function processBase(baseName: string) {
+/** `false` = a base não foi carregada (o processo termina com erro). */
+async function processBase(baseName: string): Promise<boolean> {
     const result = await downloadZipForBase(baseName);
-    if (!result) return;
+    if (!result) return false;
 
     const tipo = baseName.toUpperCase();
-    if (!extrairArquivoZipCgu(result.zipPath, tipo)) return;
+    if (!extrairArquivoZipCgu(result.zipPath, tipo)) return false;
 
     const csvPath = encontrarCsvExtraido(tipo);
-    if (!csvPath) return;
+    if (!csvPath) return false;
 
     await prepare(baseName);
     console.log(`[CGU SYNC] Parseando e inserindo CSV: ${csvPath}`);
@@ -199,6 +200,7 @@ async function processBase(baseName: string) {
 
     await salvarLoteCgu(batch, tipo);
     console.log(`✅ [CGU SYNC] ${tipo} concluído! Registros: ${count}`);
+    return true;
 }
 
 // ============================================================================
@@ -208,16 +210,18 @@ async function processBase(baseName: string) {
 async function main() {
     console.log(`[CGU SYNC] Iniciando sincronização massiva da CGU...`);
 
-    const bases = ['ceis', 'cnep', 'ceaf', 'pep'];
-
-    for (const base of bases) {
-        await processBase(base);
+    // CEAF e PEP não entram: os arquivos trazem o CPF mascarado, que não serve de chave.
+    // A investigação consulta os dois ao vivo, pelo CPF inteiro.
+    const falhas: string[] = [];
+    for (const base of ['ceis', 'cnep']) {
+        if (!(await processBase(base))) falhas.push(base.toUpperCase());
     }
 
     if (fs.existsSync(TEMP_DIR)) {
         fs.rmSync(TEMP_DIR, { recursive: true, force: true });
     }
 
+    if (falhas.length > 0) throw new Error(`base(s) sem carga: ${falhas.join(', ')}`);
     console.log(`\n🎉 [CGU SYNC] Sincronização finalizada!`);
     process.exit(0);
 }

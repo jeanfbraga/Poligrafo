@@ -265,10 +265,6 @@ const federais: Sonda[] = [
 		`https://api.transferegov.gestao.gov.br/convenios?cnpj_convenente=${CNPJ_PREF_SP}`,
 		{ avaliar: (_c, res) => avaliarEndpointSuspeito(res.status) },
 	)),
-	sonda("denasus", "federal", "DENASUS — portal gov.br", "auditorias SUS", get(
-		"https://www.gov.br/saude/pt-br/composicao/denasus",
-		{ headers: { Accept: "text/html" }, avaliar: statusOk },
-	)),
 	sonda("siconfi-entes", "municipal", "SICONFI — entes", "prefeito (LRF)", get(
 		"https://apidatalake.tesouro.gov.br/ords/siconfi/tt/entes",
 	)),

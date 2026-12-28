@@ -16,10 +16,10 @@ export function frentesFormatadas(frentes: unknown[] | null | undefined): Frente
 		.sort((a, b) => a.label.localeCompare(b.label));
 }
 
+/** A Câmara repete a comissão quando o deputado teve mais de um período nela: mostra uma vez só. */
 export function comissoesFormatadas(comissoes: unknown[] | null | undefined): ComissaoFormatada[] {
-	return (comissoes ?? [])
-		.filter(Boolean)
-		.map(formatarComissao)
+	const unicas = new Map((comissoes ?? []).filter(Boolean).map(formatarComissao).map((c) => [c.raw, c]));
+	return [...unicas.values()]
 		.sort((a, b) => Number(b.destaque) - Number(a.destaque) || a.nome.localeCompare(b.nome));
 }
 

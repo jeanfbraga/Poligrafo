@@ -11,7 +11,7 @@
  * `cargo` continua sendo o grupo funcional (ex.: "Secretário Parlamentar"),
  * que é o que a tela agrupa e conta.
  */
-import * as cheerio from "cheerio";
+import { JSDOM } from "jsdom";
 
 export interface ServidorGabinete {
 	deputado_id: number;
@@ -41,11 +41,11 @@ function chave(s: ServidorGabinete): string {
 }
 
 export function lerTabelaGabinete(html: string, idDeputado: number): ServidorGabinete[] {
-	const $ = cheerio.load(html);
+	const { document } = new JSDOM(html).window;
 	const porChave = new Map<string, ServidorGabinete>();
-	$(".table tbody tr").each((_i, el) => {
-		const tds = $(el).find("td").map((_j, td) => $(td).text().replace(/\s+/g, " ").trim()).get();
-		if (tds.length < 4 || !tds[0]) return;
+	for (const linha of document.querySelectorAll(".table tbody tr")) {
+		const tds = [...linha.querySelectorAll("td")].map((td) => (td.textContent ?? "").replace(/\s+/g, " ").trim());
+		if (tds.length < 4 || !tds[0]) continue;
 		const servidor: ServidorGabinete = {
 			deputado_id: idDeputado,
 			nome: tds[0],
@@ -55,6 +55,6 @@ export function lerTabelaGabinete(html: string, idDeputado: number): ServidorGab
 			salario: valorMonetario(tds[4] ?? ""),
 		};
 		if (!porChave.has(chave(servidor))) porChave.set(chave(servidor), servidor);
-	});
+	}
 	return [...porChave.values()];
 }

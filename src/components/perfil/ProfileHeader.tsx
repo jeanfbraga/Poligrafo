@@ -3,13 +3,13 @@
 import { type ReactNode, useMemo, useState } from "react";
 import { Corners, Label, Panel, Tag } from "@/components/ds";
 import FrentesComissoesDialog from "@/components/perfil/FrentesComissoesDialog";
+import { comissoesFormatadas } from "@/lib/colegiados";
 import { iniciais } from "@/lib/format";
 import { statusDoMandato } from "@/lib/mandato";
 import { tituloCaso } from "@/lib/texto";
 import {
 	type ComissaoFormatada,
 	type FrenteFormatada,
-	formatarComissao,
 	formatarNomeFrente,
 } from "@/lib/parlamentar-utils";
 
@@ -44,14 +44,8 @@ function Foto({ idDeputado, fotoUrl, nome }: { idDeputado: string; fotoUrl?: str
 	);
 }
 
-function compararComissoes(a: ComissaoFormatada, b: ComissaoFormatada): number {
-	if (a.destaque !== b.destaque) return a.destaque ? -1 : 1;
-	return a.nome.localeCompare(b.nome);
-}
-
 export function comissoesDe(perfil: Dados | null | undefined): ComissaoFormatada[] {
-	if (!perfil?.comissoes) return [];
-	return perfil.comissoes.map(formatarComissao).sort(compararComissoes);
+	return comissoesFormatadas(perfil?.comissoes);
 }
 
 export function frentesDe(perfil: Dados | null | undefined): FrenteFormatada[] {

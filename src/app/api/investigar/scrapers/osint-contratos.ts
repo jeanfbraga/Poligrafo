@@ -1,5 +1,5 @@
 import { buscarContratosPorFornecedor } from "@/services/integrations/contratos/fornecedor";
-import { buscarConveniosEntidade } from "@/services/integrations/transparencia/convenios-client";
+import { buscarConveniosEntidade, resumirConvenios } from "@/services/integrations/transparencia/convenios-client";
 
 /**
  * Contratos públicos em que o CNPJ (doador) é o FORNECEDOR.
@@ -29,10 +29,7 @@ export async function buscarContratosPNCP(cnpj: string) {
  */
 export async function buscarConveniosTransferegov(cnpjLimpo: string) {
 	try {
-		const convenios = await buscarConveniosEntidade(cnpjLimpo);
-		if (convenios.length === 0) return null;
-		const valorTotal = convenios.reduce((acc, c) => acc + (Number(c.valorGlobal) || 0), 0);
-		return { quantidade: convenios.length, valorTotal };
+		return resumirConvenios(await buscarConveniosEntidade(cnpjLimpo));
 	} catch (_e) {
 		return null;
 	}

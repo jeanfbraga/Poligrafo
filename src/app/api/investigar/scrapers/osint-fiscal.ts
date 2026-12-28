@@ -1,8 +1,9 @@
-import { cpfValido, documentoValido } from "@/lib/documento";
+import type { CargoPublico } from "@/lib/cargos-publicos";
+import { cpfValido, documentoValido, mioloCpf } from "@/lib/documento";
 import { buscarContratosPorFornecedor } from "@/services/integrations/contratos/fornecedor";
+import { cargosPublicosPorCpf } from "@/services/integrations/transparencia/cargos-publicos";
 import { buscarPagamentosFederais, type PagamentoFederal } from "@/services/integrations/transparencia/pagamentos";
 import { transparenciaLimiter } from "@/services/core/rate-limiter";
-import { listarAtividadesAuditoria } from "@/services/integrations/denasus/client";
 import {
 	buscarCadirregTCU,
 	buscarInabilitadosTCU,
@@ -19,6 +20,8 @@ export interface ResultadoInvestigacaoPolitico {
 	bensDeclarados: any[];
 	anoPatrimonio?: number;
 	historicoPatrimonio?: ItemHistoricoTse[];
+	/** Cadastro PEP da CGU: contexto (cargos que a pessoa ocupou), nunca alerta. */
+	cargosPublicos?: CargoPublico[];
 	patrimonioAnterior?: number;
 	anoPatrimonioAnterior?: number;
 	variacaoPatrimonio?: number;
@@ -41,24 +44,19 @@ async function verificarSancoesCache(
 
 		sendEvent("STATUS", { msg: "[CACHE] Sanções CGU resgatadas do banco local." });
 		sancoesData.forEach((s) => {
-			if (s.tipo_sancao === "PEP") {
-				alertasPessoais.push(`[PEP] Pessoa Politicamente Exposta: ${s.descricao} — ${s.orgao}`);
-				sendEvent("STATUS", { msg: `[PEP] Confirmado: Pessoa Politicamente Exposta registrada na base federal.` });
-			} else {
-				alertasPessoais.push(`[ALERTA MÁXIMO] CPF consta na base ${s.tipo_sancao}. Orgao: ${s.orgao}`);
-				sendEvent("NODE_NOVO", {
-					id: `sancao-${s.tipo_sancao}-${cpfLimpo}`,
-					type: "PROCESSO_JUDICIAL",
-					_origemId: pessoaId,
-					data: {
-						label: `Sanção CGU: ${s.tipo_sancao}`,
-						tribunal: s.tipo_sancao,
-						assunto: "Sanção Administrativa",
-						score_letalidade: 95,
-						motivo_ia: `Registro na base ${s.tipo_sancao} da CGU. ${s.descricao || "Restrição de Direitos e impedimento de contratar com a Administração Pública."}`,
-					},
-				});
-			}
+			alertasPessoais.push(`[ALERTA MÁXIMO] CPF consta na base ${s.tipo_sancao}. Orgao: ${s.orgao}`);
+			sendEvent("NODE_NOVO", {
+				id: `sancao-${s.tipo_sancao}-${cpfLimpo}`,
+				type: "PROCESSO_JUDICIAL",
+				_origemId: pessoaId,
+				data: {
+					label: `Sanção CGU: ${s.tipo_sancao}`,
+					tribunal: s.tipo_sancao,
+					assunto: "Sanção Administrativa",
+					score_letalidade: 95,
+					motivo_ia: `Registro na base ${s.tipo_sancao} da CGU. ${s.descricao || "Restrição de Direitos e impedimento de contratar com a Administração Pública."}`,
+				},
+			});
 		});
 		return true;
 	} catch (_e) {
@@ -100,101 +98,55 @@ async function emitirSancaoNode(
 	}
 }
 
-async function processarResultadoSancaoPep(
-	res: PromiseSettledResult<{ key: string; nome: string; data: any }>,
-	cpfLimpo: string,
-	pessoaId: string,
-	sendEvent: any,
-	alertasPessoais: string[],
-): Promise<boolean> {
-	if (res.status !== "fulfilled") return false;
-	const { key, nome, data } = res.value;
-	if (!Array.isArray(data) || data.length === 0) return false;
+interface BaseDeSancao {
+	key: string;
+	parametro: string;
+	nome: string;
+}
 
-	if (key === "pep") {
-		const pep = data[0];
-		const funcao = pep.funcao || pep.descricaoFuncao || "Cargo de Alta Relevância";
-		const orgao = pep.orgao?.nome || pep.orgao || "Órgão Federal";
-		alertasPessoais.push(`[PEP] Pessoa Politicamente Exposta: ${funcao} — ${orgao}`);
-		sendEvent("STATUS", { msg: `[PEP] Confirmado: Pessoa Politicamente Exposta registrada na base federal (${funcao}).` });
-		return false;
-	}
+const CEAF: BaseDeSancao = { key: "ceaf", parametro: "cpfSancionado", nome: "CEAF (Expulsões da Adm. Federal)" };
+const CEIS_E_CNEP: BaseDeSancao[] = [
+	{ key: "ceis", parametro: "codigoSancionado", nome: "CEIS (Empresas Inidôneas e Suspensas)" },
+	{ key: "cnep", parametro: "codigoSancionado", nome: "CNEP (Empresas Punidas)" },
+];
 
-	alertasPessoais.push(`[ALERTA MÁXIMO] CPF consta na base ${nome}. ${data.length} registro(s) de sanção.`);
-	await emitirSancaoNode(key, nome, cpfLimpo, pessoaId, data, sendEvent, alertasPessoais);
-	return true;
+/** CEIS e CNEP saem da nossa base quando ela responde; o CEAF (só pessoa física) é sempre consultado ao vivo. */
+function basesDeSancao(documento: string, naNossaBase: boolean): BaseDeSancao[] {
+	return [...(naNossaBase ? [] : CEIS_E_CNEP), ...(cpfValido(documento) ? [CEAF] : [])];
+}
+
+/** O registro traz o CPF inteiro ou mascarado: se os dígitos visíveis são de outra pessoa, não vale. */
+function ehDoDocumento(registro: any, documento: string): boolean {
+	const noRegistro = mioloCpf(registro?.sancionado?.codigoFormatado ?? registro?.punicao?.cpfPunidoFormatado ?? registro?.pessoa?.cpfFormatado);
+	return !noRegistro || noRegistro === mioloCpf(documento);
+}
+
+/** Sempre pelo documento: a busca por nome destes cadastros traz homônimos. */
+async function consultarBaseDeSancao(b: BaseDeSancao, documento: string, apiKey: string): Promise<any[]> {
+	await transparenciaLimiter.acquire();
+	const url = `https://api.portaldatransparencia.gov.br/api-de-dados/${b.key}?${b.parametro}=${documento}&pagina=1`;
+	const dados = await fetchWithTimeout(url, { headers: { "chave-api-dados": apiKey }, timeout: 5000 })
+		.then((r) => (r.ok ? r.json() : []))
+		.catch(() => []);
+	return Array.isArray(dados) ? dados.filter((r) => ehDoDocumento(r, documento)) : [];
 }
 
 async function consultarSancoesApi(
-	cpfLimpo: string,
-	nome: string,
+	documento: string,
+	bases: BaseDeSancao[],
 	apiKey: string,
 	pessoaId: string,
 	sendEvent: any,
 	alertasPessoais: string[],
 ): Promise<boolean> {
-	const BASE_TRANSPARENCIA = "https://api.portaldatransparencia.gov.br/api-de-dados";
-	const headers = { "chave-api-dados": apiKey };
-	await transparenciaLimiter.acquire();
-
-	const isCpfValido = cpfValido(cpfLimpo);
-	const pSancao = isCpfValido ? `codigoSancionado=${cpfLimpo}` : `nomeSancionado=${encodeURIComponent(nome)}`;
-	const pCeaf = isCpfValido ? `cpfSancionado=${cpfLimpo}` : `nomeSancionado=${encodeURIComponent(nome)}`;
-	const pPep = isCpfValido ? `cpf=${cpfLimpo}` : `nome=${encodeURIComponent(nome)}`;
-
-	const bases = [
-		{ key: "ceis", url: `${BASE_TRANSPARENCIA}/ceis?${pSancao}&pagina=1`, nome: "CEIS (Empresas Inidôneas e Suspensas)" },
-		{ key: "cnep", url: `${BASE_TRANSPARENCIA}/cnep?${pSancao}&pagina=1`, nome: "CNEP (Empresas Punidas)" },
-		{ key: "ceaf", url: `${BASE_TRANSPARENCIA}/ceaf?${pCeaf}&pagina=1`, nome: "CEAF (Expulsões da Adm. Federal)" },
-		{ key: "pep", url: `${BASE_TRANSPARENCIA}/peps?${pPep}&pagina=1`, nome: "PEP" },
-	];
-
-	const consultas = bases.map((b) =>
-		fetchWithTimeout(b.url, { headers, timeout: 5000 })
-			.then(async (r) => ({ key: b.key, nome: b.nome, data: r.ok ? await r.json() : [] }))
-			.catch(() => ({ key: b.key, nome: b.nome, data: [] })),
-	);
-
-	const resultados = await Promise.allSettled(consultas);
-	let houveSancao = false;
-	for (const res of resultados) {
-		const s = await processarResultadoSancaoPep(res, cpfLimpo, pessoaId, sendEvent, alertasPessoais);
-		if (s) houveSancao = true;
+	if (!apiKey) return false;
+	const respostas = await Promise.all(bases.map(async (b) => ({ b, registros: await consultarBaseDeSancao(b, documento, apiKey) })));
+	const comSancao = respostas.filter((r) => r.registros.length > 0);
+	for (const { b, registros } of comSancao) {
+		alertasPessoais.push(`[ALERTA MÁXIMO] CPF consta na base ${b.nome}. ${registros.length} registro(s) de sanção.`);
+		await emitirSancaoNode(b.key, b.nome, documento, pessoaId, registros, sendEvent, alertasPessoais);
 	}
-	return houveSancao;
-}
-
-async function verificarAuditoriasDenasus(
-	nome: string,
-	cpfLimpo: string,
-	pessoaId: string,
-	sendEvent: any,
-	alertasPessoais: string[],
-) {
-	try {
-		sendEvent("STATUS", { msg: `Consultando auditorias do SUS no DENASUS...` });
-		const auditorias = await listarAtividadesAuditoria();
-		const nomeLower = nome.toLowerCase().trim();
-		const auditoriasPolitico = auditorias.filter((a) => a.titulo.toLowerCase().includes(nomeLower));
-
-		auditoriasPolitico.forEach((aud, idx) => {
-			alertasPessoais.push(`[DENASUS] Alvo citado em auditoria do SUS: "${aud.titulo}"`);
-			sendEvent("NODE_NOVO", {
-				id: `denasus-auditoria-${cpfLimpo}-${idx}-${Date.now()}`,
-				type: "PROCESSO_JUDICIAL",
-				_origemId: pessoaId,
-				data: {
-					label: `Auditoria SUS (DENASUS)`,
-					tribunal: `Departamento Nacional de Auditoria do SUS (${aud.uf || "Nacional"})`,
-					assunto: aud.tipo || "Atividade de Auditoria",
-					score_letalidade: aud.tipo === "Auditoria" ? 80 : 50,
-					motivo_ia: `${aud.titulo}. Situação: ${aud.situacao}. Data: ${aud.data || "N/I"}. Resumo: ${aud.resumo || "N/A"}`,
-				},
-			});
-		});
-	} catch (err: any) {
-		console.error("[DENASUS] Erro ao buscar auditorias:", err.message);
-	}
+	return comSancao.length > 0;
 }
 
 async function verificarBasesTcu(
@@ -250,61 +202,6 @@ async function verificarBasesTcu(
 	}
 }
 
-function extrairDadosConvenio(primeiro: any, valorTotal: number, qtd: number) {
-	const orgaoConcedente = primeiro?.concedente?.nome || primeiro?.orgaoConcedente || "Órgão Federal";
-	const situacao = primeiro?.situacao?.descricao || primeiro?.situacao || "Vigente";
-	const numeroConvenio = primeiro?.numeroConvenio || primeiro?.numero || "N/A";
-	return {
-		label: `Convênio Federal (${qtd})`,
-		objeto: `Convenente em ${qtd} convênio(s) com o Governo Federal.`,
-		valor: valorTotal,
-		orgao: orgaoConcedente,
-		codigo: "CONVENIO_FEDERAL",
-		situacao,
-		numeroConvenio,
-		score_letalidade: 50,
-		motivo_ia: `O cidadão está registrado como convenente em ${qtd} convênio(s) federal(is). Valor total: R$ ${valorTotal.toLocaleString("pt-BR")}. Situação recente: ${situacao}.`,
-	};
-}
-
-async function verificarConveniosFederais(
-	cpfLimpo: string,
-	pessoaId: string,
-	apiKey: string,
-	sendEvent: any,
-	alertasPessoais: string[],
-) {
-	if (!apiKey) return;
-	try {
-		sendEvent("STATUS", { msg: `Consultando Convênios Federais do cidadão no Portal da Transparência...` });
-		await transparenciaLimiter.acquire();
-		const url = `https://api.portaldatransparencia.gov.br/api-de-dados/convenios?convenente=${cpfLimpo}&pagina=1`;
-		const res = await fetchWithTimeout(url, { headers: { "chave-api-dados": apiKey }, timeout: 8000 });
-		if (!res.ok) return;
-
-		const conveniosData = await res.json();
-		if (!Array.isArray(conveniosData) || conveniosData.length === 0) return;
-
-		const valorTotal = conveniosData.reduce(
-			(acc: number, c: any) => acc + Number(c.valorTotal || c.valor_global || 0),
-			0,
-		);
-		const dadosConvenio = extrairDadosConvenio(conveniosData[0], valorTotal, conveniosData.length);
-
-		alertasPessoais.push(
-			`[TRANSPARÊNCIA] Cidadão figura como convenente em ${conveniosData.length} Convênio(s) Federal(is). Valor total: R$ ${valorTotal.toLocaleString("pt-BR")}`,
-		);
-		sendEvent("NODE_NOVO", {
-			id: `convenio-cpf-${cpfLimpo}-${Date.now()}`,
-			type: "CONTRATO",
-			_origemId: pessoaId,
-			data: dadosConvenio,
-		});
-	} catch (err: any) {
-		console.warn("[TRANSPARÊNCIA] Erro ou timeout em convênios:", err.message);
-	}
-}
-
 export async function investigarPolitico(
 	cpfLimpo: string,
 	nome: string,
@@ -317,6 +214,7 @@ export async function investigarPolitico(
 	// ao DivulgaCand (recusas 403) e podia trazer bens de homônimo.
 	const patrimonioTotal = 0;
 	let sancoesCgu = false;
+	let cargosPublicos: CargoPublico[] = [];
 	const alertasPessoais: string[] = [];
 	const bensDeclarados: any[] = [];
 
@@ -329,11 +227,12 @@ export async function investigarPolitico(
 	try {
 		// 2. Sanções CGU (Cache ou API)
 		const cacheHit = await verificarSancoesCache(cpfLimpo, pessoaId, sendEvent, alertasPessoais);
-		if (!cacheHit && apiKey) {
-			sancoesCgu = await consultarSancoesApi(cpfLimpo, nome, apiKey, pessoaId, sendEvent, alertasPessoais);
-		} else if (cacheHit) {
-			sancoesCgu = true;
-		}
+		const [naApi, cargos] = await Promise.all([
+			consultarSancoesApi(cpfLimpo, basesDeSancao(cpfLimpo, cacheHit), apiKey, pessoaId, sendEvent, alertasPessoais),
+			cargosPublicosPorCpf(cpfLimpo),
+		]);
+		sancoesCgu = cacheHit || naApi;
+		cargosPublicos = cargos;
 
 		// 3. DataJud
 		sendEvent("STATUS", { msg: `Verificando processos de Improbidade (Classe 129) no DataJud/CNJ...` });
@@ -341,19 +240,13 @@ export async function investigarPolitico(
 			sendEvent("STATUS", { msg: `[AVISO] Busca no DataJud temporariamente indisponível. A investigação continuará.` });
 		});
 
-		// 4. DENASUS
-		await verificarAuditoriasDenasus(nome, cpfLimpo, pessoaId, sendEvent, alertasPessoais);
-
-		// 5. TCU
+		// 4. TCU
 		await verificarBasesTcu(cpfLimpo, pessoaId, sendEvent, alertasPessoais);
-
-		// 6. Convênios Federais
-		await verificarConveniosFederais(cpfLimpo, pessoaId, apiKey, sendEvent, alertasPessoais);
 	} catch (e) {
 		console.error("[ETL] Erro Investigar Politico:", e);
 	}
 
-	return { patrimonioTotal, sancoesCgu, alertasPessoais, bensDeclarados };
+	return { patrimonioTotal, sancoesCgu, alertasPessoais, bensDeclarados, cargosPublicos };
 }
 
 /**

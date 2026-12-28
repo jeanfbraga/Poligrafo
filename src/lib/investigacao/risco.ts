@@ -49,6 +49,9 @@ export function riscoDoNo(type: string, data: Dados): Risco {
 	return score >= LIMITE_ATENCAO ? "warn" : "ok";
 }
 
+/** Gravidade para ordenar tela e Word: o crítico por regra vem antes da atenção mesmo com nota menor. */
+export const PESO_RISCO: Record<Risco, number> = { crit: 2, warn: 1, ok: 0 };
+
 export const GLIFO_RISCO: Record<Risco, string> = { ok: "·", warn: "▲", crit: "◆" };
 export const ROTULO_RISCO: Record<Risco, string> = { ok: "NORMAL", warn: "ATENÇÃO", crit: "CRÍTICO" };
 

@@ -7,7 +7,7 @@ import { construirCard, ehAeronave, type ModeloCard } from "@/components/nodes/c
 import { tipoDoNo } from "@/components/nodes/node-types";
 import { numeroSeguro } from "@/lib/format";
 import { fontesDoAchado, type IdentificacaoPolitico, type PayloadExportacao } from "../exportacao";
-import type { Risco } from "../risco";
+import { PESO_RISCO, type Risco } from "../risco";
 import { PERFIL_INDISPONIVEL, type PerfilNoDossie } from "./perfil";
 
 type Dados = Record<string, any>;
@@ -65,8 +65,6 @@ const CATEGORIAS: Record<string, string> = {
 
 /** Tipos cujo valor entra no total; EMENDA_RESUMO fica fora para não somar duas vezes as emendas. */
 const TIPOS_MONETARIOS = new Set(["DESPESA", "DESPESA_PUBLICA", "CONTRATO", "EMENDA", "DIARIO_OFICIAL_NODE"]);
-
-const PESO_RISCO: Record<Risco, number> = { crit: 2, warn: 1, ok: 0 };
 
 export const MAX_DESTAQUES = 5;
 

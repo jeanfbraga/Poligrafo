@@ -32,7 +32,13 @@ interface InspetorProps {
 	onAcao: (acao: AcaoNo, node: DossieNode) => void;
 }
 
+/** Sem nota, sem motivo e sem regra não houve análise (ex.: a ficha da pessoa): dizer "nenhum padrão suspeito" seria falso. */
+function semAnalise(m: ModeloCard): boolean {
+	return m.risco === "ok" && m.score === null && !m.motivo;
+}
+
 function CaixaDeRisco({ m }: { m: ModeloCard }) {
+	if (semAnalise(m)) return null;
 	const tom = m.risco === "ok" ? "phos" : m.risco;
 	return (
 		<div className={`pg-riskbox pg-riskbox--${m.risco}`}>
@@ -145,8 +151,10 @@ export function Inspetor(props: InspetorProps) {
 	const tipo = tipoDoNo(node.type);
 	const acoes = acoesDoNo(node, jaExpandido);
 	const campos = m.campos.map((c) => ({ key: c.label, label: c.label, value: c.chip ? <span className="pg-code">{c.value}</span> : c.value }));
+	// O patrimônio da pessoa tem seção própria logo abaixo (com a evolução): não repetir aqui.
+	const chaveNaSecao = node.type === "PESSOA" && (node.data as Dados | undefined)?.patrimonio !== undefined;
 	const dados = [
-		{ key: "__chave", label: m.chave.label.split(" (")[0], value: m.chave.valor, big: true },
+		...(chaveNaSecao ? [] : [{ key: "__chave", label: m.chave.label.split(" (")[0], value: m.chave.valor, big: true }]),
 		...campos,
 		{ key: "__fonte", label: "Fonte", value: m.fonte },
 	] as { key: string; label: string; value: ReactNode; big?: boolean }[];

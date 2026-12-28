@@ -66,6 +66,7 @@ export function montarNoPessoa(inv: Investigacao) {
 			casa: dep.casa,
 			...dadosDoPatrimonio(ficha, inv.tse),
 			alertasPessoais: ficha.alertasPessoais,
+			cargosPublicos: ficha.cargosPublicos,
 			afastamento: dep.afastamento,
 			...identificacaoVisual(dep),
 			idPoliticoOriginal: dep.id,

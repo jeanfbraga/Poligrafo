@@ -1,15 +1,15 @@
 import fs from 'fs';
-import * as cheerio from 'cheerio';
+import { JSDOM } from 'jsdom';
 
 const html = fs.readFileSync('scripts/utils/aracaju_contratos_pref.html', 'utf-8');
-const $ = cheerio.load(html);
+const { document } = new JSDOM(html).window;
 
-console.log('Title:', $('title').text());
+console.log('Title:', document.title);
 console.log('Iframes/Links:');
-$('iframe, a').each((_, el) => {
-	const src = $(el).attr('src') || $(el).attr('href') || '';
-	const text = $(el).text().replace(/\s+/g, ' ').trim();
+document.querySelectorAll('iframe, a').forEach((el) => {
+	const src = el.getAttribute('src') || el.getAttribute('href') || '';
+	const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
 	if (src.includes('contrato') || src.includes('licitacao') || src.includes('aracaju') || src.includes('se.gov')) {
-		console.log($(el).prop('tagName'), src, text.substring(0, 80));
+		console.log(el.tagName, src, text.substring(0, 80));
 	}
 });

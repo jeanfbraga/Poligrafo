@@ -20,6 +20,11 @@ describe("frentes e comissões formatadas", () => {
 		expect(frentesFormatadas(null)).toEqual([]);
 		expect(comissoesFormatadas(undefined)).toEqual([]);
 	});
+
+	it("comissão repetida pela Câmara (dois períodos) aparece uma vez", () => {
+		const etica = "Conselho de Ética e Decoro Parlamentar da Câmara dos Deputados";
+		expect(comissoesFormatadas([etica, "Comissão de Educação", etica])).toHaveLength(2);
+	});
 });
 
 describe("filtrarFrentes", () => {

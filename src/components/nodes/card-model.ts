@@ -247,8 +247,9 @@ function socio(d: Dados): Parcial {
 	return {
 		sub: "",
 		chave: { label: "Qualificação", valor: primeiro(d.cargo, "—"), dica: "", curto: primeiro(d.cargo, "—") },
-		campos: [],
-		fonte: "Receita Federal · QSA",
+		campos: comValor([campo("Cargo público", (Array.isArray(d.cargosPublicos) ? d.cargosPublicos : []).join(" · "), { wide: true })]),
+		motivo: primeiro(d.motivo_ia),
+		fonte: d.cargosPublicos ? "Receita Federal · QSA · CGU" : "Receita Federal · QSA",
 	};
 }
 

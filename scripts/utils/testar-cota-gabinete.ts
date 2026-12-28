@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import dotenv from 'dotenv';
 import path from 'path';
-import * as cheerio from 'cheerio';
+import { JSDOM } from 'jsdom';
 import { credenciaisBancoPerfil } from '../etl/banco-perfil';
 
 dotenv.config({ path: path.join(process.cwd(), '.env.local') });
@@ -46,15 +46,15 @@ async function testarGabinete() {
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const html = await res.text();
-        const $ = cheerio.load(html);
+        const { document } = new JSDOM(html).window;
         
         const servidores: any[] = [];
-        $('.table tbody tr').each((i, el) => {
-            const tds = $(el).find('td');
+        document.querySelectorAll('.table tbody tr').forEach((el) => {
+            const tds = [...el.querySelectorAll('td')].map((td) => (td.textContent ?? '').trim());
             if (tds.length >= 4) {
-                const nome = $(tds[0]).text().trim();
-                const cargo = $(tds[1]).text().trim();
-                const periodo = $(tds[3]).text().trim();
+                const nome = tds[0];
+                const cargo = tds[1];
+                const periodo = tds[3];
                 if (nome && nome !== "") {
                     servidores.push({ deputado_id: DEPUTADO_TESTE.id, nome, cargo, periodo, data_nomeacao: new Date().toISOString() });
                 }

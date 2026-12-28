@@ -1,4 +1,4 @@
-import * as cheerio from 'cheerio';
+import { JSDOM } from 'jsdom';
 
 async function run() {
   const url = `https://www.camara.leg.br/deputados/209787/pessoal-gabinete?ano=2024`;
@@ -8,10 +8,10 @@ async function run() {
       }
   });
   const html = await res.text();
-  const $ = cheerio.load(html);
-  $('.table tbody tr').slice(0, 5).each((i, el) => {
-    const tds = $(el).find('td');
-    console.log(i, $(tds[0]).text().trim(), '|', $(tds[1]).text().trim(), '|', $(tds[2]).text().trim(), '|', $(tds[3]).text().trim());
+  const { document } = new JSDOM(html).window;
+  [...document.querySelectorAll('.table tbody tr')].slice(0, 5).forEach((el, i) => {
+    const tds = [...el.querySelectorAll('td')].map((td) => (td.textContent ?? '').trim());
+    console.log(i, tds.slice(0, 4).join(' | '));
   });
 }
 run();

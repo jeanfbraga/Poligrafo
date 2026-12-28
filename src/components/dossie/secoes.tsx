@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Kv, Label, PixelBar, Tag } from "@/components/ds";
 import { PessoaAvatar } from "@/components/nodes/PessoaAvatar";
 import { PixelIcon } from "@/components/pixel/PixelIcon";
+import { type CargoPublico, periodoDoCargo } from "@/lib/cargos-publicos";
 import { brl, dataBR, numeroSeguro, percentual } from "@/lib/format";
 import { urlDocumentoValida } from "./acoes";
 
@@ -36,9 +37,11 @@ function CabecalhoPessoa({ d }: { d: Dados }) {
 						{d.cargo || "POLÍTICO"} — {d.uf || "??"}
 					</Tag>
 				</div>
-				<p className="pg-label" style={{ marginTop: 6 }}>
-					{semDoc ? "CPF não disponibilizado pela casa legislativa" : `CPF ${doc}`}
-				</p>
+				{semDoc ? (
+					<p className="pg-label" style={{ marginTop: 6 }}>
+						CPF não disponibilizado pela casa legislativa
+					</p>
+				) : null}
 			</div>
 		</div>
 	);
@@ -74,7 +77,7 @@ function EvolucaoPatrimonio({ d }: { d: Dados }) {
 				]}
 			/>
 			{multiplo ? (
-				<p className="pg-note">&gt; O patrimônio declarado cresceu {multiplo}x em relação à eleição de {anterior}.</p>
+				<p className="pg-note">&gt; O patrimônio declarado cresceu {multiplo.replace(".", ",")}x em relação à eleição de {anterior}.</p>
 			) : null}
 		</>
 	);
@@ -140,6 +143,16 @@ function AlertasPessoais({ alertas }: { alertas: string[] }) {
 	);
 }
 
+/** Cargos do cadastro de Pessoas Expostas Politicamente da CGU: contexto, sem cor de alerta. */
+function CargosPublicos({ cargos }: { cargos: CargoPublico[] }) {
+	if (cargos.length === 0) return null;
+	return (
+		<Secao titulo={`Cargos públicos registrados na CGU (${cargos.length})`}>
+			<Kv items={cargos.map((c, i) => ({ key: String(i), label: periodoDoCargo(c) || "Sem data", value: [c.funcao, c.orgao].filter(Boolean).join(" · ") }))} />
+		</Secao>
+	);
+}
+
 export function SecoesPessoa({ d }: { d: Dados }) {
 	const temPatrimonio = d.patrimonio !== undefined;
 	return (
@@ -151,6 +164,7 @@ export function SecoesPessoa({ d }: { d: Dados }) {
 					<EvolucaoPatrimonio d={d} />
 				</Secao>
 			) : null}
+			<CargosPublicos cargos={d.cargosPublicos || []} />
 			<HistoricoEleicoes historico={d.historicoPatrimonio || []} />
 			<BensDeclarados bens={d.bensDeclarados || []} />
 			<AlertasPessoais alertas={d.alertasPessoais || []} />

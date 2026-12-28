@@ -1,5 +1,5 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import * as cheerio from 'cheerio';
+import { JSDOM } from 'jsdom';
 import dotenv from 'dotenv';
 import path from 'path';
 
@@ -75,12 +75,12 @@ export async function extrairDespesasCMA(ano: number = new Date().getFullYear())
 
 		if (resPortal.ok) {
 			const html = await resPortal.text();
-			const $ = cheerio.load(html);
+			const { document } = new JSDOM(html).window;
 
-			$('article, .tileItem, .summary').each((_, el) => {
-				const link = $(el).find('a').first();
-				const nome = link.text().trim();
-				const href = link.attr('href') || 'https://www.aracaju.se.leg.br/processo-legislativo/parlamentares';
+			document.querySelectorAll('article, .tileItem, .summary').forEach((el) => {
+				const link = el.querySelector('a');
+				const nome = (link?.textContent ?? '').trim();
+				const href = link?.getAttribute('href') || 'https://www.aracaju.se.leg.br/processo-legislativo/parlamentares';
 
 				if (nome && nome.length > 2 && !nome.toLowerCase().includes('navegação')) {
 					registros.push({
@@ -112,11 +112,11 @@ export async function extrairDespesasCMA(ano: number = new Date().getFullYear())
 
 		if (resSapl.ok) {
 			const htmlSapl = await resSapl.text();
-			const $sapl = cheerio.load(htmlSapl);
+			const { document } = new JSDOM(htmlSapl).window;
 
-			$sapl('a').each((_, el) => {
-				const href = $sapl(el).attr('href') || '';
-				const nome = $sapl(el).text().trim();
+			document.querySelectorAll('a').forEach((el) => {
+				const href = el.getAttribute('href') || '';
+				const nome = (el.textContent ?? '').trim();
 
 				if (href.includes('parlamentar_mostrar') && nome.length > 2) {
 					registros.push({

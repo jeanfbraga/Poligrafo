@@ -1,13 +1,13 @@
 import fs from 'fs';
-import * as cheerio from 'cheerio';
+import { JSDOM } from 'jsdom';
 
 const html = fs.readFileSync('scripts/utils/aracaju_portal_contratos.html', 'utf-8');
-const $ = cheerio.load(html);
+const { document } = new JSDOM(html).window;
 
-console.log('Title:', $('title').text());
+console.log('Title:', document.title);
 console.log('Inputs / Selects / Form actions:');
-$('input, select, form').each((_, el) => {
-	const id = $(el).attr('id') || $(el).attr('name') || '';
-	const type = $(el).attr('type') || $(el).prop('tagName');
+document.querySelectorAll('input, select, form').forEach((el) => {
+	const id = el.getAttribute('id') || el.getAttribute('name') || '';
+	const type = el.getAttribute('type') || el.tagName;
 	console.log(type, id);
 });
