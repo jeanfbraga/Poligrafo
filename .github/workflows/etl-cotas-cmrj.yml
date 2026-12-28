@@ -10,7 +10,8 @@ on:
 # GROQ_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY
 
 # O site da fonte recusa alguns servidores do GitHub (IP): se falhar, repete em outro. É seguro,
-# porque a carga continua de onde parou e não duplica.
+# porque a carga continua de onde parou e não duplica. Se os dois forem recusados, só vira erro
+# depois de 10 dias sem nenhuma leitura completa: as planilhas são mensais.
 jobs:
   etl-cotas-cmrj:
     runs-on: ubuntu-latest
@@ -56,6 +57,20 @@ jobs:
           NODE_TLS_REJECT_UNAUTHORIZED: '0'
         run: npx tsx scripts/etl/cmrj_cotas_etl.ts
 
+      # A data deste arquivo é a da última leitura completa (ver TOLERANCIA_RECUSA_DIAS).
+      - name: Guardar a data da leitura
+        if: steps.carga.outputs.leu == 'sim'
+        run: date -u +%Y-%m-%dT%H:%M:%SZ > ultima-leitura.txt
+
+      - name: Registrar a data da leitura
+        if: steps.carga.outputs.leu == 'sim'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cmrj-ultima-leitura
+          path: ultima-leitura.txt
+          retention-days: 30
+          overwrite: true
+
       - name: Reportar resultado
         if: always()
         run: echo "ETL concluído em $(date '+%Y-%m-%d %H:%M:%S BRT')"
@@ -67,6 +82,7 @@ jobs:
     timeout-minutes: 60 # PDFs podem ser lentos; damos margem generosa
     permissions:
       contents: read
+      actions: read # lê a data da última leitura
 
     steps:
       - name: Checkout do repositório
@@ -89,7 +105,17 @@ jobs:
       - name: Instalar dependência pdf-parse (se necessário)
         run: npm install pdf-parse --no-save
 
+      - name: Data da última leitura completa
+        id: ultima
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          data=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=cmrj-ultima-leitura&per_page=100" --jq '[.artifacts[].created_at] | max // ""') || data="" # sem resposta: vale a data do banco
+          echo "Última leitura registrada: ${data:-nenhuma}"
+          echo "data=$data" >> "$GITHUB_OUTPUT"
+
       - name: Rodar ETL Cota de Gabinete CMRJ em outro runner
+        id: carga
         env:
           # Supabase (admin)
           SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
@@ -100,7 +126,23 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           # Ignora erros TLS do portal da CMRJ
           NODE_TLS_REJECT_UNAUTHORIZED: '0'
+          TOLERANCIA_RECUSA_DIAS: '10'
+          ULTIMA_LEITURA: ${{ steps.ultima.outputs.data }}
         run: npx tsx scripts/etl/cmrj_cotas_etl.ts
+
+      # A data deste arquivo é a da última leitura completa (ver TOLERANCIA_RECUSA_DIAS).
+      - name: Guardar a data da leitura
+        if: steps.carga.outputs.leu == 'sim'
+        run: date -u +%Y-%m-%dT%H:%M:%SZ > ultima-leitura.txt
+
+      - name: Registrar a data da leitura
+        if: steps.carga.outputs.leu == 'sim'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cmrj-ultima-leitura
+          path: ultima-leitura.txt
+          retention-days: 30
+          overwrite: true
 
       - name: Reportar resultado
         if: always()

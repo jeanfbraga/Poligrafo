@@ -54,7 +54,7 @@ interface Despesa {
 
 import { VISION_MODELS } from '../../src/services/ai/ai-models-config';
 import { acharVereador, gravarPlanilhaCmrj, type LeituraPlanilha, lerPlanilhaCmrj } from './cmrj-planilha';
-import { problemaDaCargaCmrj } from './cmrj-resultado';
+import { avaliarCarga, type ErroDeCategoria, maisRecente } from './cmrj-resultado';
 
 // ─── L1: Groq Vision ─────────────────────────────────────────────────────────
 async function ocrViaGroq(imageBase64: string, context: string): Promise<Despesa[] | null> {
@@ -458,11 +458,11 @@ async function processarLinkArquivoCmrj(page: Page, fileLink: { href: string; te
     return despesasPdf.length;
 }
 
-async function processarCategoriaCmrj(browser: Browser, categoria: string, vereadores: any[]): Promise<{ total: number; comErro: boolean }> {
+async function processarCategoriaCmrj(browser: Browser, categoria: string, vereadores: any[]): Promise<{ total: number; erro?: ErroDeCategoria }> {
     console.log(`\n📂 Categoria: ${categoria}`);
     const page: Page = await browser.newPage();
     let total = 0;
-    let comErro = false;
+    let erro: ErroDeCategoria | undefined;
 
     try {
         const catUrl = `${BASE_URL}/${categoria}`;
@@ -476,12 +476,31 @@ async function processarCategoriaCmrj(browser: Browser, categoria: string, verea
             total += await processarLinkArquivoCmrj(page, fileLink, categoria, vereadores);
         }
     } catch (err: any) {
-        comErro = true;
+        erro = { categoria, mensagem: String(err.message) };
         console.error(`  ❌ Erro na categoria ${categoria}:`, err.message);
     } finally {
         await page.close();
     }
-    return { total, comErro };
+    return { total, erro };
+}
+
+/** Última leitura completa: a registrada pelo GitHub Actions ou, na falta, a gravação mais nova no banco. */
+async function dataDaUltimaLeitura(): Promise<Date | null> {
+    const { data } = await supabase.from('cmrj_despesas').select('created_at').order('created_at', { ascending: false }).limit(1);
+    return maisRecente(process.env.ULTIMA_LEITURA, data?.[0]?.created_at);
+}
+
+/** Lança erro se a carga falhou. Avisa o GitHub Actions quando a leitura foi completa (guarda a data). */
+async function encerrar(totalDespesas: number, erros: ErroDeCategoria[]): Promise<void> {
+    const dias = Number(process.env.TOLERANCIA_RECUSA_DIAS) || 0;
+    const r = avaliarCarga(totalDespesas, erros, { dias, ultimaLeitura: erros.length > 0 ? await dataDaUltimaLeitura() : null });
+    if (r.situacao === 'falhou') throw new Error(r.mensagem);
+    if (r.situacao === 'recusada') {
+        console.log(`::warning title=Cota da Câmara do Rio::${r.mensagem}`);
+        return;
+    }
+    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, 'leu=sim\n');
+    console.log(`\n✅ ETL concluído. Total: ${r.mensagem} em ${new Date().toISOString()}`);
 }
 
 // ─── MAIN ─────────────────────────────────────────────────────────────────────
@@ -506,22 +525,19 @@ async function main() {
     });
 
     let totalDespesas = 0;
-    const categoriasComErro: string[] = [];
+    const erros: ErroDeCategoria[] = [];
 
     try {
         for (const categoria of CATEGORIAS_COTA) {
-            const { total, comErro } = await processarCategoriaCmrj(browser, categoria, vereadores);
+            const { total, erro } = await processarCategoriaCmrj(browser, categoria, vereadores);
             totalDespesas += total;
-            if (comErro) categoriasComErro.push(categoria);
+            if (erro) erros.push(erro);
         }
     } finally {
         await browser.close();
     }
 
-    const problema = problemaDaCargaCmrj(totalDespesas, categoriasComErro);
-    if (problema) throw new Error(problema);
-
-    console.log(`\n✅ ETL concluído. Total: ${totalDespesas} despesa(s) processada(s) em ${new Date().toISOString()}`);
+    await encerrar(totalDespesas, erros);
 }
 
 main().catch(err => {

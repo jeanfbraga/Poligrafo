@@ -158,6 +158,8 @@ Para rodar o ecossistema completo de IA e extração de dados, você precisará 
    ```
 
    > Quase todas rodam sozinhas pelo GitHub Actions; os horários estão em [`.github/workflows`](.github/workflows). No seu fork, cadastre as mesmas variáveis em *Settings → Secrets and variables → Actions*. O sincronizador de votos aceita `--ano [ANO]` e `--todos` (57ª Legislatura inteira).
+   >
+   > O site da Câmara do Rio recusa parte dos servidores do GitHub. A carga da cota tenta em dois e só acusa erro depois de 10 dias sem conseguir ler; se isso acontecer, rode o comando acima no seu computador.
 
     As consultas JSON dos ETLs de perfil e produção da Câmara usam timeout e fallback HTTPS com `curl`. Após recuperar uma falha nativa, reutilizam `curl` por cinco minutos para evitar repetir o timeout em cada deputado. Indisponibilidade após as tentativas encerra o script com erro, sem tratá-la como lista vazia. Antes da carga, o workflow verifica a conexão; se ela falhar por rede, tenta uma única vez em outro runner, sem gravações na primeira tentativa. Falhas de HTTP, dados, instalação ou durante a carga continuam reprovando a execução. O workflow também enriquece os detalhes das proposições no banco de perfis, processando até cinco projetos em paralelo para permanecer dentro do limite do job.
 

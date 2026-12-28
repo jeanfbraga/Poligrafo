@@ -159,6 +159,7 @@ Ao criar novas integrações que alimentam a investigação, siga o padrão **ca
 
 ### 9. GitHub Actions e Automações
 As cargas, a verificação de fontes, a verificação dos modelos de IA e a CI ficam em `.github/workflows` e usam Node 24. Ao criar novos workflows:
+* **Carga que não leu nada termina com erro**, nunca como sucesso. A exceção é o site que recusa os servidores do GitHub ao acaso: aí use um prazo de tolerância. Exemplo: a cota da Câmara do Rio (`etl-cotas-cmrj.yml`) tenta em dois servidores e, se os dois forem recusados, só falha depois de 10 dias sem leitura completa (`TOLERANCIA_RECUSA_DIAS`). Antes disso, registra um aviso na execução.
 *   Use `actions/setup-node@v4` com `node-version: '24'` e **`cache: 'npm'`**.
 *   **Sempre** utilize `npm ci` ao invés de `npm install` para garantir execuções consistentes e aderentes ao `package-lock.json`.
 *   Nunca commite secrets — use `gh secret set` e referencie via `${{ secrets.NOME }}`.
