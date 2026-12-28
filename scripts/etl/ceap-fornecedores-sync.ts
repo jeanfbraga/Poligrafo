@@ -13,7 +13,7 @@
  * Uso:
  *   npm run sync:ceap-fornecedores               → só mede (linhas e tamanho por ano)
  *   npm run sync:ceap-fornecedores -- --gravar   → grava, ano a ano e casa a casa:
- *                                                  valida, apaga o ano e insere
+ *                                                  valida e grava só o que mudou
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -25,6 +25,7 @@ import { credenciaisBancoPerfil } from "./banco-perfil";
 import { ConferenciaDaCota, MIN_LINHAS_DA_CATEGORIA } from "./ceap-conferencia";
 import { downloadAndExtractForYear, lerRegistros } from "./ceap-sync";
 import { baixarCsv, despesasDoCsv } from "./ceap-senado-sync";
+import { gravarDiferencaAgrupada, type ResultadoGravacao } from "./cota-agrupada-diferenca";
 
 export type Casa = "CAMARA" | "SENADO";
 
@@ -148,21 +149,13 @@ async function exigirCategoriasDaBase(cliente: ClientePerfil, casa: Casa, ano: n
 	}
 }
 
-async function gravarAno(cliente: ClientePerfil, casa: Casa, ano: number, linhas: LinhaAgrupada[]): Promise<void> {
-	const { error: erroApagar } = await cliente.from("ceap_fornecedores_ano").delete().eq("casa", casa).eq("ano", ano);
-	if (erroApagar) throw new Error(`Falha ao apagar ${casa} ${ano}: ${erroApagar.message}`);
-	for (let i = 0; i < linhas.length; i += 1000) {
-		const { error } = await cliente.from("ceap_fornecedores_ano").insert(linhas.slice(i, i + 1000));
-		if (error) throw new Error(`Falha ao inserir ${casa} ${ano}: ${error.message}`);
-	}
-}
-
 export interface ResultadoAno {
 	casa: Casa;
 	ano: number;
 	linhas: number;
 	semDocumento: number;
 	gravado: boolean;
+	diferenca?: ResultadoGravacao;
 	erro?: string;
 }
 
@@ -176,11 +169,12 @@ export async function processarAno(casa: Casa, ano: number, opcoes: { cliente?: 
 		const minimo = minimoDeLinhas(casa, ano, opcoes.agora);
 		if (linhas.length < minimo) throw new Error(`${linhas.length} grupos (< ${minimo}); base existente preservada`);
 		agrupador.conferencia.exigirSinal();
+		let diferenca: ResultadoGravacao | undefined;
 		if (opcoes.gravar && opcoes.cliente) {
 			await exigirCategoriasDaBase(opcoes.cliente, casa, ano, agrupador.conferencia.categorias);
-			await gravarAno(opcoes.cliente, casa, ano, linhas);
+			diferenca = await gravarDiferencaAgrupada(opcoes.cliente, casa, ano, linhas);
 		}
-		return { casa, ano, linhas: linhas.length, semDocumento: agrupador.semDocumento, gravado: Boolean(opcoes.gravar && opcoes.cliente) };
+		return { casa, ano, linhas: linhas.length, semDocumento: agrupador.semDocumento, gravado: Boolean(diferenca), diferenca };
 	} catch (erro) {
 		return { casa, ano, linhas: 0, semDocumento: 0, gravado: false, erro: (erro as Error)?.message ?? String(erro) };
 	} finally {
@@ -192,7 +186,9 @@ export async function processarAno(casa: Casa, ano: number, opcoes: { cliente?: 
 export function linhaDoLog(r: ResultadoAno): string {
 	if (r.erro) return `[COTA AGRUPADA] ${r.casa} ${r.ano}: falhou (${r.erro}).`;
 	const mb = ((r.linhas * 200) / 1e6).toFixed(1);
-	return `[COTA AGRUPADA] ${r.casa} ${r.ano}: ${r.linhas} grupos (~${mb} MB); ${r.semDocumento} nota(s) sem CNPJ/CPF ficaram fora${r.gravado ? "; gravado" : "; só medido"}.`;
+	const d = r.diferenca;
+	const feito = d ? `; ${d.gravadas} gravado(s), ${d.removidas} removido(s), ${d.mantidas} sem mudança` : "; só medido";
+	return `[COTA AGRUPADA] ${r.casa} ${r.ano}: ${r.linhas} grupos (~${mb} MB); ${r.semDocumento} nota(s) sem CNPJ/CPF ficaram fora${feito}.`;
 }
 
 async function main() {

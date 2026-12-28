@@ -41,24 +41,46 @@ describe("cota agrupada — ETL (parlamentar + ano + fornecedor + tipo)", () => 
 		expect([minimoDeLinhas("CAMARA", 2025, agora), minimoDeLinhas("CAMARA", 2026, agora), minimoDeLinhas("SENADO", 2025, agora)]).toEqual([20_000, 1_000, 1_500]);
 	});
 
-	it("grava: apaga o ano da casa e insere em lotes de 1000; arquivo ruim não apaga nada", async () => {
+	it("grava em lotes de 1000 só o que mudou e remove quem saiu; arquivo ruim não toca na base", async () => {
 		const chamadas: string[] = [];
 		const filtros: unknown[][] = [];
 		let deOutrasCategorias = 0;
+		let naBase: unknown[] = [];
+		const chaveDaTabela = "casa,id_parlamentar,ano,documento,tipo_despesa";
 		const cliente: any = {
 			from: () => ({
-				select: () => ({ eq: () => ({ eq: () => ({ not: async (...f: unknown[]) => { filtros.push(f); return { count: deOutrasCategorias, error: null }; } }) }) }),
-				delete: () => ({ eq: (_c: string, casa: string) => ({ eq: async (_c2: string, ano: number) => { chamadas.push(`apagar ${casa} ${ano}`); return { error: null }; } }) }),
-				insert: async (lote: unknown[]) => { chamadas.push(`inserir ${lote.length}`); return { error: null }; },
+				select: () => {
+					const q: any = {
+						eq: () => q, order: () => q,
+						not: async (...f: unknown[]) => { filtros.push(f); return { count: deOutrasCategorias, error: null }; },
+						range: async (de: number, ate: number) => ({ data: naBase.slice(de, ate + 1), error: null }),
+					};
+					return q;
+				},
+				delete: () => {
+					const eqs: unknown[] = [];
+					const q: any = { eq: (_c: string, v: unknown) => { eqs.push(v); return q; }, in: async (_c: string, docs: string[]) => { chamadas.push(`remover ${eqs.join("/")} ${docs}`); return { error: null }; } };
+					return q;
+				},
+				upsert: async (lote: unknown[], o: { onConflict: string }) => { chamadas.push(`gravar ${lote.length} por ${o.onConflict}`); return { error: null }; },
 			}),
 		};
 		const muitas = async (_ano: number, _dir: string, a: AgrupadorDaCota) => {
 			for (let i = 0; i < 1500; i++) a.adicionar(nota({ id_parlamentar: i + 1 }));
 		};
 		const r = await processarAno("CAMARA", 2026, { cliente, gravar: true, leitores: { CAMARA: muitas, SENADO: muitas }, agora: new Date("2026-10-08T12:00:00Z") });
-		expect(chamadas).toEqual(["apagar CAMARA 2026", "inserir 1000", "inserir 500"]);
-		expect(linhaDoLog(r)).toBe("[COTA AGRUPADA] CAMARA 2026: 1500 grupos (~0.3 MB); 0 nota(s) sem CNPJ/CPF ficaram fora; gravado.");
+		expect(chamadas).toEqual([`gravar 1000 por ${chaveDaTabela}`, `gravar 500 por ${chaveDaTabela}`]);
+		expect(linhaDoLog(r)).toBe("[COTA AGRUPADA] CAMARA 2026: 1500 grupos (~0.3 MB); 0 nota(s) sem CNPJ/CPF ficaram fora; 1500 gravado(s), 0 removido(s), 0 sem mudança.");
 		expect(filtros).toEqual([["tipo_despesa", "in", '("DIVULGAÇÃO DA ATIVIDADE PARLAMENTAR.")']]);
+		// Segunda carga: 1498 iguais (o banco devolve NUMERIC como texto), um valor mudou, um é novo e um saiu.
+		chamadas.length = 0;
+		const agrupador = new AgrupadorDaCota();
+		await muitas(2026, "", agrupador);
+		naBase = agrupador.linhas().slice(1).map((l, i) => ({ ...l, valor_total: i === 0 ? -100.1 : "100.10" }));
+		naBase.push({ ...agrupador.linhas()[0], id_parlamentar: 9999 });
+		const segunda = await processarAno("CAMARA", 2026, { cliente, gravar: true, leitores: { CAMARA: muitas, SENADO: muitas }, agora: new Date("2026-10-08T12:00:00Z") });
+		expect(chamadas).toEqual([`gravar 2 por ${chaveDaTabela}`, `remover CAMARA/2026/9999/DIVULGAÇÃO DA ATIVIDADE PARLAMENTAR. ${CNPJ}`]);
+		expect(linhaDoLog(segunda)).toContain("2 gravado(s), 1 removido(s), 1498 sem mudança");
 		chamadas.length = 0;
 		deOutrasCategorias = 1500;
 		const semPassagens = await processarAno("CAMARA", 2026, { cliente, gravar: true, leitores: { CAMARA: muitas, SENADO: muitas }, agora: new Date("2026-10-08T12:00:00Z") });
