@@ -21,7 +21,7 @@ describe("homônimos (caso Albuquerque, 28/12/2026)", () => {
 describe("dossiê guardado antes da correção", () => {
 	it("não é reaproveitado; depois dela volta a valer a janela de 24 h", async () => {
 		const { inicioDoCache } = await import("../../src/services/core/investigacao/cache");
-		expect(inicioDoCache(Date.parse("2026-12-28T19:00:00Z"))).toBe("2026-12-28T18:00:00.000Z");
+		expect(inicioDoCache(Date.parse("2026-12-28T19:00:00Z"))).toBe("2026-12-28T21:00:00.000Z");
 		expect(inicioDoCache(Date.parse("2027-01-10T12:00:00Z"))).toBe("2027-01-09T12:00:00.000Z");
 	});
 });

@@ -53,6 +53,7 @@ interface Despesa {
 }
 
 import { VISION_MODELS } from '../../src/services/ai/ai-models-config';
+import { acharVereador, gravarPlanilhaCmrj, type LeituraPlanilha, lerPlanilhaCmrj } from './cmrj-planilha';
 import { problemaDaCargaCmrj } from './cmrj-resultado';
 
 // ─── L1: Groq Vision ─────────────────────────────────────────────────────────
@@ -393,67 +394,16 @@ async function salvarDespesas(despesas: Despesa[]): Promise<void> {
     console.log(`  💾 ${despesas.length} despesa(s) salva(s) no Supabase`);
 }
 
-function identificarVereadorMatch(cols: any[], vereadores: any[]) {
-    for (const c of cols) {
-        if (typeof c === 'string' && c.trim().length > 3) {
-            const vMatch = vereadores.find(v => c.toLowerCase().includes(v.nome_urna.toLowerCase().split(' ')[0]));
-            if (vMatch) return vMatch;
-        }
-    }
-    return null;
-}
-
-function extrairDespesasLinhaXlsx(cols: any[], vereadorMatch: any, categoria: string, href: string): Despesa[] {
-    const despesas: Despesa[] = [];
-    for (let j = 0; j < cols.length; j++) {
-        const valRaw = cols[j];
-        let valor = 0;
-        if (typeof valRaw === 'number') {
-            valor = valRaw;
-        } else if (typeof valRaw === 'string') {
-            const num = parseFloat(valRaw.replace(/\./g, '').replace(',', '.'));
-            if (!isNaN(num)) valor = num;
-        }
-
-        if (valor > 0 && valor < 100000) {
-            despesas.push({
-                vereador_nome: vereadorMatch.nome_urna,
-                fornecedor_nome: 'Despesa Consolidada (Planilha CMRJ)',
-                fornecedor_cnpj_cpf: null,
-                valor,
-                data_despesa: null,
-                categoria_despesa: categoria,
-                descricao: 'Extraído automaticamente de XLSX/CSV',
-                fonte_arquivo: href,
-                extraido_por: 'l4-xlsx-parse',
-            });
-        }
-    }
-    return despesas;
-}
-
-function tentarExtrairXlsx(fileData: any, href: string, categoria: string, vereadores: any[]): Despesa[] | null {
+/** null = não é planilha (segue para a leitura de PDF). */
+function lerPlanilha(fileData: { buffer: Buffer; type: string; filename: string }, href: string, categoria: string, vereadores: any[]): LeituraPlanilha | null {
     const { buffer, type, filename } = fileData;
-    const isPlanilha = type.includes('csv') || filename.toLowerCase().endsWith('.csv') || filename.toLowerCase().endsWith('.xls');
-    if (!isPlanilha) return null;
-
+    const nome = filename.toLowerCase();
+    if (!type.includes('csv') && !nome.endsWith('.csv') && !nome.endsWith('.xls')) return null;
     try {
         const xlsx = require('xlsx');
         const workbook = xlsx.read(buffer, { type: 'buffer' });
-        const sheetName = workbook.SheetNames[0];
-        const sheet = workbook.Sheets[sheetName];
-        const rows = xlsx.utils.sheet_to_json(sheet, { header: 1 }) as string[][];
-
-        if (rows.length <= 2) return null;
-
-        const despesas: Despesa[] = [];
-        for (const cols of rows) {
-            if (!cols || cols.length < 2) continue;
-            const vereadorMatch = identificarVereadorMatch(cols, vereadores);
-            if (!vereadorMatch) continue;
-            despesas.push(...extrairDespesasLinhaXlsx(cols, vereadorMatch, categoria, href));
-        }
-        return despesas;
+        const linhas = xlsx.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { header: 1 }) as unknown[][];
+        return lerPlanilhaCmrj(linhas, vereadores, { categoria, href });
     } catch (err: any) {
         console.log('    📄 Falha ao ler como XLSX:', err.message);
         return null;
@@ -467,9 +417,7 @@ async function extrairDespesasPdf(page: Page, buffer: Buffer, href: string, cate
     const despesas: Despesa[] = [];
     for (const d of dados) {
         if (!d.vereador_nome || Number(d.valor) <= 0) continue;
-        const vereadorMatch = vereadores.find(v =>
-            d.vereador_nome.toLowerCase().includes(v.nome_urna.toLowerCase().split(' ')[0])
-        );
+        const vereadorMatch = acharVereador(d.vereador_nome, vereadores);
         if (!vereadorMatch) continue;
 
         despesas.push({
@@ -495,12 +443,12 @@ async function processarLinkArquivoCmrj(page: Page, fileLink: { href: string; te
         return 0;
     }
 
-    const despesasXlsx = tentarExtrairXlsx(fileData, fileLink.href, categoria, vereadores);
-    if (despesasXlsx) {
-        if (despesasXlsx.length > 0) {
-            await salvarDespesas(despesasXlsx);
-        }
-        return despesasXlsx.length;
+    const planilha = lerPlanilha(fileData, fileLink.href, categoria, vereadores);
+    if (planilha) {
+        const { despesas, semCadastro } = planilha;
+        const r = await gravarPlanilhaCmrj(supabase, fileLink.href, despesas);
+        console.log(`    💾 ${despesas.length} cota(s) mensais: ${r.inseridas} nova(s), ${r.removidas} removida(s), ${r.mantidas} sem mudança; ${semCadastro.length} nome(s) fora do cadastro atual`);
+        return despesas.length;
     }
 
     const despesasPdf = await extrairDespesasPdf(page, fileData.buffer, fileLink.href, categoria, vereadores);

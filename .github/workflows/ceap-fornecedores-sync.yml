@@ -11,9 +11,13 @@ on:
 permissions:
   contents: read
 
+# O site da fonte recusa alguns servidores do GitHub (IP): se falhar, repete em outro. É seguro,
+# porque a carga continua de onde parou e não duplica.
 jobs:
   ceap-fornecedores-sync:
     runs-on: ubuntu-latest
+    outputs:
+      falhou: ${{ steps.carga.outcome == 'failure' }}
     timeout-minutes: 60
 
     steps:
@@ -30,6 +34,33 @@ jobs:
         run: npm ci
 
       - name: Agrupar e gravar a cota (4 anos)
+        id: carga
+        continue-on-error: true
+        env:
+          NEXT_PUBLIC_SUPABASE_PERFIL_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_PERFIL_URL }}
+          SUPABASE_PERFIL_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_PERFIL_SERVICE_ROLE_KEY }}
+        run: npm run sync:ceap-fornecedores -- --gravar
+
+  outro-runner:
+    needs: ceap-fornecedores-sync
+    if: needs.ceap-fornecedores-sync.outputs.falhou == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Agrupar e gravar a cota (4 anos) em outro runner
         env:
           NEXT_PUBLIC_SUPABASE_PERFIL_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_PERFIL_URL }}
           SUPABASE_PERFIL_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_PERFIL_SERVICE_ROLE_KEY }}

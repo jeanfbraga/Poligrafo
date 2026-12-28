@@ -7,6 +7,7 @@
  * Referência: scripts/canary_sources.py e data/*\/constants.py do mcp-brasil.
  */
 import { buscarFonte, classificarErroFonte } from "../../../src/lib/fonte-http";
+import { URL_XML_ALESP } from "../../../src/services/integrations/alesp/fonte";
 import {
 	avaliarEndpointSuspeito,
 	avaliarFiltroFornecedor,
@@ -293,7 +294,7 @@ const federais: Sonda[] = [
 
 const estaduais: Sonda[] = [
 	sonda("alesp-xml", "estadual", "ALESP — despesas de gabinete (XML)", "ETL alesp-despesas-sync", get(
-		"https://www.al.sp.gov.br/repositorioDados/deputados/despesas_gabinetes.xml",
+		URL_XML_ALESP,
 		{ metodo: "HEAD", soStatus: true },
 	)),
 	sonda("alerj-docigp", "estadual", "ALERJ — DOCIGP (deputados)", "ETL alerj-docigp-sync", get(

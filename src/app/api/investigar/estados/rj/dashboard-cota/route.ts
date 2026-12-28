@@ -19,6 +19,8 @@ export async function GET(req: NextRequest) {
 		const { data, error } = await supabase
 			.from("cmrj_despesas")
 			.select("*")
+			// Sem data são as linhas antigas, repetidas e ligadas a outra pessoa (scripts/etl/cmrj-planilha.ts).
+			.not("data_despesa", "is", null)
 			.ilike("vereador_nome", `%${nome.trim()}%`);
 
 		if (error) throw error;

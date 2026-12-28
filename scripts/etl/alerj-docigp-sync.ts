@@ -12,7 +12,7 @@
 import { createClient } from "@supabase/supabase-js";
 import dotenv from "dotenv";
 import { credenciaisBancoPerfil } from "./banco-perfil";
-import { type DespesaAlerj, LEGISLATURA_ATUAL, lancamentosDosOrcamentos, nomeDoDeputado } from "./alerj-docigp";
+import { type DespesaAlerj, LEGISLATURA_ATUAL, lancamentosDosOrcamentos, nomeDoDeputado, obterDocigp } from "./alerj-docigp";
 
 dotenv.config({ path: ".env.local" });
 
@@ -24,19 +24,7 @@ const MINIMO_LINHAS = 3_000;
 
 const dormir = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function obter(caminho: string, tentativas = 3): Promise<any> {
-	for (let i = 1; i <= tentativas; i++) {
-		try {
-			const r = await fetch(`${BASE}/${caminho}`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(120_000) });
-			if (r.ok) return await r.json();
-			if (r.status < 500) throw new Error(`HTTP ${r.status}`);
-		} catch (e) {
-			if (i === tentativas) throw new Error(`[ALERJ] ${caminho}: ${(e as Error).message}`);
-		}
-		await dormir(PAUSA_MS * 5 * i);
-	}
-	return null;
-}
+const obter = (caminho: string) => obterDocigp(`${BASE}/${caminho}`);
 
 async function paginas(caminho: string): Promise<any[]> {
 	const primeira = await obter(`${caminho}${caminho.includes("?") ? "&" : "?"}page=1`);

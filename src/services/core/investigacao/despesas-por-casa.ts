@@ -55,6 +55,8 @@ async function raioXCmrj(inv: Investigacao): Promise<void> {
 	const { data, error } = await supabaseAdmin
 		.from("cmrj_despesas")
 		.select("*")
+		// Sem data são as linhas antigas, repetidas e ligadas a outra pessoa (scripts/etl/cmrj-planilha.ts).
+		.not("data_despesa", "is", null)
 		.ilike("vereador_nome", `%${nomeVereador.trim()}%`)
 		.order("data_despesa", { ascending: false });
 	const total = !error && data ? data.reduce((acc: number, d: any) => acc + (Number(d.valor) || 0), 0) : 0;

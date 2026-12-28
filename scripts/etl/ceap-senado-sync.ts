@@ -90,6 +90,7 @@ export function baixarCsv(ano: number, diretorio: string): string {
 		'--user-agent', 'Poligrafo-Bot/1.0 (Auditoria Publica)',
 		'--proto', '=https', '--proto-redir', '=https',
 		'--max-time', '180', '--connect-timeout', '45',
+		'--retry', '3', '--retry-delay', '20', '--retry-all-errors',
 		'--output', destino, url,
 	], { stdio: 'inherit' });
 	if (fs.statSync(destino).size < TAMANHO_MINIMO_ARQUIVO) throw new Error(`CSV ${ano} pequeno demais.`);

@@ -1,4 +1,5 @@
 import { buscarDespesasAlespDaBase } from "@/services/integrations/alesp/despesas-base";
+import { URL_XML_ALESP } from "@/services/integrations/alesp/fonte";
 import { type CandidatoAssembleia, deputadosDaAssembleiaNaBase } from "@/services/integrations/assembleias/deputados-base";
 
 /**
@@ -28,7 +29,7 @@ function nomesBatem(nomeXml: string, alvoNorm: string, alvoTokens: string[]): bo
 }
 
 function extrairTagXml(bloco: string, tag: string): string {
-	return bloco.match(new RegExp(`<${tag}>([^<]*)</${tag}>`))?.[1] || "";
+	return bloco.match(new RegExp(`<${tag}>([^<]*)</${tag}>`, "i"))?.[1] || "";
 }
 
 function parseBlocoDespesa(
@@ -37,15 +38,12 @@ function parseBlocoDespesa(
 	validadorNome: (nome: string) => boolean,
 	urlXml: string,
 ): any | null {
-	if (!bloco.includes("<Deputado>")) return null;
-	const mNome = bloco.match(/<Deputado>([^<]*)<\/Deputado>/);
-	if (!mNome || !validadorNome(mNome[1])) return null;
-	const mAno = bloco.match(/<Ano>(\d{4})<\/Ano>/);
-	const ano = mAno ? Number(mAno[1]) : 0;
-	if (ano < anoMinimo) return null;
+	const nome = extrairTagXml(bloco, "Deputado");
+	if (!nome || !validadorNome(nome)) return null;
+	if (Number(extrairTagXml(bloco, "Ano")) < anoMinimo) return null;
 
 	return {
-		cnpjCpfFornecedor: extrairTagXml(bloco, "CNPJ").replace(/\D/g, ""),
+		cnpjCpfFornecedor: (extrairTagXml(bloco, "CNPJ") || extrairTagXml(bloco, "CPF")).replace(/\D/g, ""),
 		nomeFornecedor: extrairTagXml(bloco, "Fornecedor") || "Fornecedor ALESP",
 		tipoDespesa: extrairTagXml(bloco, "Tipo") || "Verba Indenizatória / Gabinete",
 		valorDocumento: Number.parseFloat(extrairTagXml(bloco, "Valor")) || 0,
@@ -63,7 +61,7 @@ async function streamXmlDespesas(
 	const decoder = new TextDecoder("utf-8");
 	let buffer = "";
 	let bytesLidos = 0;
-	const MAX_BYTES = 200_000_000;
+	const MAX_BYTES = 300_000_000;
 	const MAX_DESPESAS = 300;
 	const extraidas: any[] = [];
 
@@ -115,7 +113,7 @@ export async function buscarDespesasDeputadoEstadualSP(
 	const anoMinimo = anoAtual - 1;
 	const daBaseAlesp = await daBase(nomePolitico, anoMinimo, sendEvent);
 	if (daBaseAlesp) return daBaseAlesp;
-	const urlXml = "https://www.al.sp.gov.br/repositorioDados/deputados/despesas_gabinetes.xml";
+	const urlXml = URL_XML_ALESP;
 
 	const alvoNorm = normalizaNome(nomePolitico);
 	const alvoTokens = alvoNorm.split(" ");

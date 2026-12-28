@@ -69,6 +69,27 @@ export function lancamentosDosOrcamentos(orcamentos: any[], deputado: { id: numb
 	);
 }
 
+/**
+ * GET na API do DOCIGP com repetição. Erro 5xx até a última tentativa também é erro: antes voltava
+ * vazio, e a carga dizia "0 deputados" em vez de "HTTP 500" (07/12 a 28/12/2026).
+ */
+export async function obterDocigp(url: string, opcoes: { tentativas?: number; pausaMs?: number; buscar?: typeof fetch } = {}): Promise<any> {
+	const { tentativas = 3, pausaMs = 5_000, buscar = fetch } = opcoes;
+	let motivo = "";
+	for (let i = 1; i <= tentativas; i++) {
+		try {
+			const r = await buscar(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(120_000) });
+			if (r.ok) return await r.json();
+			motivo = `HTTP ${r.status}`;
+			if (r.status < 500) break;
+		} catch (e) {
+			motivo = (e as Error).message;
+		}
+		if (i < tentativas) await new Promise((ok) => setTimeout(ok, pausaMs * i));
+	}
+	throw new Error(`[ALERJ] ${url}: ${motivo}`);
+}
+
 /** Nome usado para achar o deputado: "Nome Civil (Apelido)". */
 export function nomeDoDeputado(c: { name?: string; nickname?: string }): string {
 	const nome = texto(c.name);

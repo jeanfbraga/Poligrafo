@@ -46,7 +46,7 @@ describe("cota agrupada — ETL (parlamentar + ano + fornecedor + tipo)", () => 
 		const filtros: unknown[][] = [];
 		let deOutrasCategorias = 0;
 		let naBase: unknown[] = [];
-		const chaveDaTabela = "casa,id_parlamentar,ano,documento,tipo_despesa";
+		const chaveDaTabela = "casa,id_parlamentar,ano,tipo_despesa,documento";
 		const cliente: any = {
 			from: () => ({
 				select: () => {
@@ -77,9 +77,9 @@ describe("cota agrupada — ETL (parlamentar + ano + fornecedor + tipo)", () => 
 		const agrupador = new AgrupadorDaCota();
 		await muitas(2026, "", agrupador);
 		naBase = agrupador.linhas().slice(1).map((l, i) => ({ ...l, valor_total: i === 0 ? -100.1 : "100.10" }));
-		naBase.push({ ...agrupador.linhas()[0], id_parlamentar: 9999 });
+		naBase.push({ ...agrupador.linhas()[0], id_parlamentar: 9999, ano: 2026 });
 		const segunda = await processarAno("CAMARA", 2026, { cliente, gravar: true, leitores: { CAMARA: muitas, SENADO: muitas }, agora: new Date("2026-10-08T12:00:00Z") });
-		expect(chamadas).toEqual([`gravar 2 por ${chaveDaTabela}`, `remover CAMARA/2026/9999/DIVULGAÇÃO DA ATIVIDADE PARLAMENTAR. ${CNPJ}`]);
+		expect(chamadas).toEqual([`gravar 2 por ${chaveDaTabela}`, `remover CAMARA/9999/2026/DIVULGAÇÃO DA ATIVIDADE PARLAMENTAR. ${CNPJ}`]);
 		expect(linhaDoLog(segunda)).toContain("2 gravado(s), 1 removido(s), 1498 sem mudança");
 		chamadas.length = 0;
 		deOutrasCategorias = 1500;

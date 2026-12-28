@@ -11,10 +11,10 @@ import { isNodeBemLegado, reidratarPessoaCacheSeNecessario } from "./reidratacao
 const UM_DIA_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Dossiê gravado antes disto não é reaproveitado: podia trazer emendas e aeronaves de homônimos
+ * Dossiê gravado antes disto não é reaproveitado: podia trazer emendas, aeronaves e cota de homônimos
  * (corrigido em 28/12/2026). Avançar a data quando uma correção mudar o que entra no dossiê.
  */
-const REFEITO_DESDE_MS = Date.parse("2026-12-28T18:00:00Z");
+const REFEITO_DESDE_MS = Date.parse("2026-12-28T21:00:00Z");
 
 /** Dossiês das últimas 24 h, nunca anteriores à última correção. */
 export function inicioDoCache(agora = Date.now()): string {

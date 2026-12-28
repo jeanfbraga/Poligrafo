@@ -8,8 +8,7 @@
  */
 import { escolherPorNome, nomesBatem } from "@/lib/nome-parlamentar";
 import { supabasePerfilAdmin } from "@/lib/supabase-perfil";
-
-export const URL_XML_ALESP = "https://www.al.sp.gov.br/repositorioDados/deputados/despesas_gabinetes.xml";
+import { URL_XML_ALESP } from "./fonte";
 
 export interface DeputadoAlesp {
 	matricula: string;

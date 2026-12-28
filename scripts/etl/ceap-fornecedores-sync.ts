@@ -25,7 +25,7 @@ import { credenciaisBancoPerfil } from "./banco-perfil";
 import { ConferenciaDaCota, MIN_LINHAS_DA_CATEGORIA } from "./ceap-conferencia";
 import { downloadAndExtractForYear, lerRegistros } from "./ceap-sync";
 import { baixarCsv, despesasDoCsv } from "./ceap-senado-sync";
-import { gravarDiferencaAgrupada, type ResultadoGravacao } from "./cota-agrupada-diferenca";
+import { gravarDiferencaPorChave, type ResultadoGravacao, type TabelaPorChave } from "./diferenca-por-chave";
 
 export type Casa = "CAMARA" | "SENADO";
 
@@ -138,6 +138,13 @@ export const LEITORES: Record<Casa, Leitor> = { CAMARA: lerCamara, SENADO: lerSe
 
 type ClientePerfil = Pick<SupabaseClient, "from">;
 
+const TABELA: TabelaPorChave<LinhaAgrupada> = {
+	tabela: "ceap_fornecedores_ano",
+	chave: ["casa", "id_parlamentar", "ano", "tipo_despesa", "documento"],
+	conteudo: ["fornecedor", "valor_total", "notas", "primeira_data", "ultima_data"],
+	decimais: ["valor_total"],
+};
+
 /** Categoria que a base tem e o arquivo não traz é arquivo incompleto: gravar apagaria esses gastos. */
 async function exigirCategoriasDaBase(cliente: ClientePerfil, casa: Casa, ano: number, categorias: Set<string>): Promise<void> {
 	const lista = [...categorias].map((c) => `"${c.replace(/["\\]/g, "\\$&")}"`).join(",");
@@ -172,7 +179,7 @@ export async function processarAno(casa: Casa, ano: number, opcoes: { cliente?: 
 		let diferenca: ResultadoGravacao | undefined;
 		if (opcoes.gravar && opcoes.cliente) {
 			await exigirCategoriasDaBase(opcoes.cliente, casa, ano, agrupador.conferencia.categorias);
-			diferenca = await gravarDiferencaAgrupada(opcoes.cliente, casa, ano, linhas);
+			diferenca = await gravarDiferencaPorChave(opcoes.cliente, { ...TABELA, filtro: { casa, ano } }, linhas);
 		}
 		return { casa, ano, linhas: linhas.length, semDocumento: agrupador.semDocumento, gravado: Boolean(diferenca), diferenca };
 	} catch (erro) {

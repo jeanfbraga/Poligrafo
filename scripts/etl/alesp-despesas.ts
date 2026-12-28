@@ -2,17 +2,18 @@
  * Regras puras do ETL de despesas de gabinete da ALESP (testadas em
  * __tests__/unit/alesp-despesas.test.ts).
  *
- * Fonte: https://www.al.sp.gov.br/repositorioDados/deputados/despesas_gabinetes.xml
- * (~172 MB, desde 2015, atualizado todo dia, ordenado por NOME de deputado —
- * por isso a leitura ao vivo de um deputado com nome no fim do alfabeto lia o
- * arquivo inteiro). Cada <despesa>: Ano, Matricula, Mes, Valor, CNPJ (ou CPF),
- * Deputado, Tipo, Fornecedor.
+ * Fonte: portal de dados abertos da ALESP (dadosabertos.al.sp.gov.br, conjunto
+ * "despesas-de-gabinete"), ~208 MB, atualizado todo dia. Cada <despesa>: id, ano,
+ * matricula, mes, valor, cpf ou cnpj, deputado, tipo, tipoFornecedor, fornecedor.
+ * O endereço antigo (www.al.sp.gov.br/repositorioDados) responde 503 desde 16/11/2026;
+ * ele escrevia as etiquetas com inicial maiúscula e o CPF dentro de <CNPJ>.
  *
  * Fica só a legislatura atual (ANO_MINIMO em diante), agregado por deputado +
  * ano + mês + tipo + documento: o mesmo lançamento repetido soma valor e
- * quantidade, e o upsert por essa chave nunca duplica.
+ * quantidade, e a gravação por essa chave nunca duplica.
  */
 import { soDigitos } from "../../src/lib/documento";
+import type { TabelaPorChave } from "./diferenca-por-chave";
 
 export const ANO_MINIMO = 2023;
 
@@ -28,8 +29,16 @@ export interface DespesaAlesp {
 	quantidade: number;
 }
 
+export const TABELA_ALESP: TabelaPorChave<DespesaAlesp> = {
+	tabela: "alesp_despesas",
+	chave: ["matricula", "ano", "mes", "tipo", "documento"],
+	conteudo: ["deputado", "fornecedor", "valor", "quantidade"],
+	decimais: ["valor"],
+	maxRemocao: 0.05,
+};
+
 function tag(bloco: string, nome: string): string {
-	const m = bloco.match(new RegExp(`<${nome}>([^<]*)</${nome}>`));
+	const m = bloco.match(new RegExp(`<${nome}>([^<]*)</${nome}>`, "i"));
 	return (m?.[1] ?? "").trim();
 }
 
@@ -51,7 +60,7 @@ export function lerDespesa(bloco: string, anoMinimo = ANO_MINIMO): DespesaAlesp 
 		mes,
 		tipo: decodificarEntidades(tag(bloco, "Tipo")) || "NÃO INFORMADO",
 		fornecedor: decodificarEntidades(tag(bloco, "Fornecedor")),
-		documento: soDigitos(tag(bloco, "CNPJ")),
+		documento: soDigitos(tag(bloco, "CNPJ") || tag(bloco, "CPF")),
 		valor: Number(tag(bloco, "Valor")) || 0,
 		quantidade: 1,
 	};

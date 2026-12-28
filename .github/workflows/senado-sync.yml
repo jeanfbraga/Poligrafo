@@ -7,9 +7,13 @@ on:
 permissions:
   contents: read
 
+# O site da fonte recusa alguns servidores do GitHub (IP): se falhar, repete em outro. É seguro,
+# porque a carga continua de onde parou e não duplica.
 jobs:
   sync:
     runs-on: ubuntu-latest
+    outputs:
+      falhou: ${{ steps.carga.outcome == 'failure' }}
     steps:
       - uses: actions/checkout@v4
       - name: Setup Node.js
@@ -20,8 +24,28 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Run Senado Sync
+        id: carga
+        continue-on-error: true
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: npx tsx scripts/etl/ceap-senado-sync.ts
 
+  outro-runner:
+    needs: sync
+    if: needs.sync.outputs.falhou == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - name: Install dependencies
+        run: npm ci
+      - name: Run Senado Sync em outro runner
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npx tsx scripts/etl/ceap-senado-sync.ts

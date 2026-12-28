@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { dataIsoBr, lancamentosDosOrcamentos, lerLancamento, nomeDoDeputado } from "../../scripts/etl/alerj-docigp";
+import { dataIsoBr, lancamentosDosOrcamentos, lerLancamento, nomeDoDeputado, obterDocigp } from "../../scripts/etl/alerj-docigp";
 import { escolherPorNome, nomesBatem } from "../../src/lib/nome-parlamentar";
 import { buscarDespesasAlerjDaBase, despesasAlerjParaOPipe, reiniciarAvisoAlerj } from "../../src/services/integrations/alerj/despesas-base";
 
@@ -8,6 +8,24 @@ const lancamento = (extra: Record<string, unknown> = {}) => ({
 	id: 9001, value: "-135.00", date: "31/01/2025", object: "gasolina", cost_center_name: "Combustíveis",
 	provider_cpf_cnpj: "71.806.251/0001-06", provider_name: "AUTO POSTO X", document_number: "123", documents_count: 1,
 	is_transport_or_credit: false, ...extra,
+});
+
+describe("API do DOCIGP", () => {
+	const resposta = (status: number) => new Response(JSON.stringify({ rows: [1] }), { status });
+
+	it("erro 5xx até o fim vira erro com o motivo, e não uma lista vazia", async () => {
+		const buscar = vi.fn(async () => resposta(500));
+		await expect(obterDocigp("https://x/congressmen", { pausaMs: 0, buscar: buscar as never })).rejects.toThrow("[ALERJ] https://x/congressmen: HTTP 500");
+		expect(buscar).toHaveBeenCalledTimes(3);
+	});
+
+	it("repete o 5xx passageiro e não insiste em 4xx", async () => {
+		const buscar = vi.fn().mockResolvedValueOnce(resposta(502)).mockResolvedValueOnce(resposta(200));
+		expect(await obterDocigp("https://x", { pausaMs: 0, buscar })).toEqual({ rows: [1] });
+		const negado = vi.fn(async () => resposta(404));
+		await expect(obterDocigp("https://x", { pausaMs: 0, buscar: negado as never })).rejects.toThrow("HTTP 404");
+		expect(negado).toHaveBeenCalledTimes(1);
+	});
 });
 
 describe("ETL ALERJ / DOCIGP (regras puras)", () => {
