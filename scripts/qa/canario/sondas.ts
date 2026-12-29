@@ -284,13 +284,6 @@ const estaduais: Sonda[] = [
 		URL_XML_ALESP,
 		{ metodo: "HEAD", soStatus: true },
 	)),
-	sonda("alerj-docigp", "estadual", "ALERJ — DOCIGP (deputados)", "ETL alerj-docigp-sync", get(
-		"https://docigp.alerj.rj.gov.br/api/v1/congressmen?page=1",
-	)),
-	sonda("alerj-docigp-orcamentos", "estadual", "ALERJ — DOCIGP (orçamentos com lançamentos)", "ETL alerj-docigp-sync", get(
-		"https://docigp.alerj.rj.gov.br/api/v1/congressmen/95/legislatures/2/budgets?page=1",
-		{ avaliar: (c, res) => (res.ok && Array.isArray((c as { rows?: unknown[] })?.rows) ? vereditoStatus(res) : { estado: "FALHA", detalhe: `HTTP ${res.status}` }) },
-	)),
 	// O endereço antigo /ws/ redireciona para /api/v2/ (07/10/2026).
 	sonda("almg-deputados", "estadual", "ALMG — deputados em exercício", "assembleias/almg.ts", get(
 		"https://dadosabertos.almg.gov.br/api/v2/deputados/em_exercicio?formato=json",

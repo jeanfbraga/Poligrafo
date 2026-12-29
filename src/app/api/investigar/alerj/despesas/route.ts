@@ -15,7 +15,7 @@ async function doadoresDoDeputadoRJ(nome: string): Promise<string[]> {
 }
 
 export async function GET(request: Request) {
-	// Proteção de entrada: esta rota dispara scraper Playwright (headless browser)
+	// Proteção de entrada: esta rota gasta cota de IA.
 	const limited = checkRateLimit(request, {
 		scope: "alerj-despesas",
 		limit: 5,
@@ -66,7 +66,7 @@ export async function GET(request: Request) {
 					msg: `Deep Dive ALERJ: Consultando despesas do parlamentar ${nome}...`,
 				});
 
-				// 1. Aciona o scraper do Playwright para buscar as despesas cruas
+				// 1. Despesas guardadas no Banco de Perfil
 				const despesasCruas = await buscarDespesasDeputadoEstadualRJ(
 					nome,
 					sendEvent,
@@ -74,7 +74,7 @@ export async function GET(request: Request) {
 
 				if (despesasCruas.length === 0) {
 					sendEvent("STATUS", {
-						msg: `Nenhuma despesa recente encontrada no portal da ALERJ.`,
+						msg: `Nenhuma despesa recente deste nome na nossa base da ALERJ.`,
 					});
 					sendEvent("RESULTADO_COMPLETO", { despesas: [] }); // Envia array vazio pro frontend
 					sendEvent("DONE", { msg: `Busca concluída sem resultados.` });

@@ -2,9 +2,8 @@
 -- MIGRAÇÃO — BANCO DE PERFIL: alerj_despesas (Fase 4, nota 29 do Obsidian)
 -- ===============================================================================
 -- Despesas de gabinete da ALERJ (verba de gabinete, DOCIGP) da legislatura atual,
--- um lançamento por linha (id do DOCIGP), carregadas pela API do portal por
--- scripts/etl/alerj-docigp-sync.ts. Antes, um robô de navegador (Playwright)
--- abria o portal a cada investigação. Dado público da ALERJ: leitura liberada.
+-- um lançamento por linha (id do DOCIGP). Dado público da ALERJ: leitura liberada.
+-- A carga foi retirada em 28/12/2026: o robots.txt do portal proíbe robôs.
 -- Idempotente.
 -- ===============================================================================
 

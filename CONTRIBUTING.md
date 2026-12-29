@@ -63,7 +63,7 @@ Para garantir escalabilidade nacional (5.570 municípios e 27 estados) sem explo
 ---
 
 ### 3. Guia Passo a Passo: Como Conectar um Novo Município ou Estado
-Para adicionar suporte a uma nova capital, câmara municipal ou assembleia legislativa (ex: Aracaju, Salvador, ALESP), siga este roteiro de 5 passos:
+Para adicionar suporte a uma nova capital, câmara municipal ou assembleia legislativa (ex: Salvador, Recife, ALESP), siga este roteiro de 5 passos:
 
 #### Passo 1 — Criar o Extrator / Scraper Nativo
 Crie o arquivo em `src/app/api/investigar/estados/[uf]/[municipio].ts` (ou `tce.ts`):
@@ -86,13 +86,13 @@ Adicione os vereadores ou prefeitos em `src/services/integrations/data/municipai
   "nome": "Nome do Político",
   "casa": "CAMARA_MUNICIPAL",
   "cargo": "Vereador",
-  "uf": "SE",
-  "municipio": "aracaju",
+  "uf": "BA",
+  "municipio": "salvador",
   "partido": "PSB",
-  "orgao": "CMA"
+  "orgao": "CMS"
 }
 ```
-Isso faz o político aparecer instantaneamente no autocomplete da busca com badge de identificação (ex: `[CMA - Aracaju / SE]`).
+Isso faz o político aparecer instantaneamente no autocomplete da busca com badge de identificação (ex: `[CMS - Salvador / BA]`).
 
 #### Passo 4 — Criar o Script de ETL e Automação (Opcional)
 Se a câmara ou prefeitura disponibilizar dados abertos para download em lote:
@@ -115,6 +115,7 @@ Crie os testes cobrindo:
 * Mantenha a segurança e higienize os dados contra injeção maliciosa e prompt injection.
 * **Leia o `robots.txt` e os termos do site antes de escrever o scraper.** Site que proíbe robôs não entra: `__tests__/unit/fontes-sem-robos.test.ts` barra os que já conhecemos. Prefira API ou arquivo de dados abertos.
 * **Teste com a resposta real, não com HTML ou JSON inventado.** Já houve integrações com testes verdes que nunca acharam nada: a página era outra, ou a API recusava o parâmetro. Copie uma resposta de verdade (sem dados pessoais) para o teste.
+* **Confira de quem é o CNPJ.** No campo do fornecedor tem de estar quem recebeu, não o órgão que pagou. A base de Aracaju saiu porque repetia o CNPJ da prefeitura em todos os contratos: antes de publicar uma carga, conte quantos documentos diferentes ela traz.
 * **Nome parecido não é prova.** Ligue a pessoa a um fato só com CPF, CNPJ ou outro identificador oficial. Sem isso, o item não entra ou aparece como não confirmado, para não acusar um homônimo.
 * **Leitura de HTML:** nas cargas, use `jsdom`, que já é dependência do projeto (o `cheerio` foi removido por falhas de segurança sem correção).
 
@@ -133,11 +134,11 @@ Ao criar novas integrações que alimentam a investigação, siga o padrão **ca
   * Para desenvolvimento e instâncias open source, **1 único banco Supabase gratuito** é suficiente.
   * Em produção, o projeto separa o Banco Principal do Banco de Perfis para contornar limites de storage (500MB do free tier), com fallback automático em `src/lib/supabase-perfil.ts` (só fora da Vercel). Detalhes em [Um banco ou dois](README.md#um-banco-ou-dois).
 * **Scripts de ETL (Sincronização em Lote):**
-  O projeto possui *pipelines* para baixar bases governamentais gigantes e popular o banco de dados. Eles ficam na pasta `scripts/etl/` (ex: `tse-eleitos-sync.ts`, `anac-sync.ts`, `aracaju-sync.ts`, `cpgf-sync.ts`).
+  O projeto possui *pipelines* para baixar bases governamentais gigantes e popular o banco de dados. Eles ficam na pasta `scripts/etl/` (ex: `tse-eleitos-sync.ts`, `anac-sync.ts`, `alesp-despesas-sync.ts`, `cpgf-sync.ts`).
   * **Como testar/rodar os ETLs localmente:**
     1. Certifique-se de que o seu `.env.local` possui as variáveis `NEXT_PUBLIC_SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY`.
     2. Execute o script via *tsx*:
-       `npx tsx scripts/etl/aracaju-sync.ts`
+       `npx tsx scripts/etl/anac-sync.ts`
     3. **Atenção à Memória:** Nossos ETLs utilizam bibliotecas como `csv-parse` e `fs.createReadStream` para não estourar a memória (arquivos >100MB). Utilize `streams` e processe o envio para o Supabase em lotes (*batches*) de 50 a 500 registros com `upsert`.
   * **Cross-platform:** Para download de arquivos, use detecção de plataforma (`process.platform === 'win32'` → `curl.exe`, senão → `curl`) para garantir compatibilidade com os runners Ubuntu do GitHub Actions.
   * **Câmara (perfil/produção/detalhes):** Reutilize `scripts/etl/camara-http.ts`. O cliente limita a leitura do JSON, usa `curl` como fallback e retorna `null` apenas para HTTP 404. Falhas de rede não podem virar coleções vazias salvas no cache. Falhas de leitura/gravação devem resultar em código de saída não zero.

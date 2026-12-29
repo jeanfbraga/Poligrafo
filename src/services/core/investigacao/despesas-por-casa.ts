@@ -2,7 +2,6 @@
  * Gasto do mandato por casa (cota da Câmara/Senado, TCE e CMRJ, DOCIGP da ALERJ, ALESP,
  * assembleias por UF) e o nó do CNPJ de campanha. Uma função por casa, escolhida por tabela.
  */
-import { buscarPerfilDOCIGP } from "@/app/api/investigar/estados/rj/alerj";
 import { buscarServidoresCMRJ } from "@/app/api/investigar/estados/rj/camara-rj-client";
 import { buscarDespesasDeputadoEstadualSP } from "@/app/api/investigar/estados/sp/alesp";
 import { buscarDespesasCamara, buscarDespesasSenado } from "@/app/api/investigar/etl_extractors";
@@ -88,13 +87,7 @@ async function despesasMunicipais(inv: Investigacao): Promise<any[]> {
 /* --------------------------------- Estadual --------------------------------- */
 
 async function despesasAlerj(inv: Investigacao): Promise<any[]> {
-	// Enrichment via DOCIGP (perfil público)
-	status(inv, "Consultando sistema DOCIGP da ALERJ (Descentralização Orçamentária)...");
-	const perfil = await buscarPerfilDOCIGP(inv.dep.nome, inv.sendEvent);
-	if (perfil) {
-		status(inv, `DOCIGP: ${perfil.apelido} (${perfil.partido}) — Mandato ${perfil.temMandato ? "ATIVO" : "INATIVO"}`);
-	}
-	// Despesas de gabinete pela base do DOCIGP (Banco de Perfil); o nó do Órgão fica para o deep dive manual.
+	// Só pela nossa base: o portal da ALERJ proíbe robôs no robots.txt.
 	const despesas = await despesasAlerjParaOPipe(inv.dep.nome, inv.sendEvent);
 	status(inv, "Instanciando núcleo da Assembleia Legislativa do RJ...");
 	naMalha(inv, {
@@ -150,7 +143,7 @@ function coletorDaCasa(casa: unknown): Coletor | undefined {
 
 /** PASSO 3: gasto bruto do mandato. Casa sem fonte: nenhuma despesa. */
 export async function despesasDoMandato(inv: Investigacao): Promise<any[]> {
-	status(inv, `Carregando lote massivo de Cotas do portal da ${inv.dep.casa}...`);
+	status(inv, "Buscando os gastos do mandato...");
 	const coletor = coletorDaCasa(inv.dep.casa);
 	return coletor ? coletor(inv) : [];
 }

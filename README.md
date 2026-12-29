@@ -13,7 +13,7 @@ O coração do sistema é uma **Pipeline de Inteligência Artificial em Cascata 
 
 ## 🔥 Funcionalidades Principais
 
-*   **🔍 Busca Multi-Esfera e Autocomplete Integrado**: Busca com sugestões em tempo real para o Congresso Nacional (Câmara e Senado), Presidência, Governos Estaduais, Assembleias (ALERJ, ALESP) e Câmaras Municipais (ex: CMA / Aracaju, CMRJ / Rio de Janeiro, CMSP / São Paulo), com badges visuais de órgão e partido.
+*   **🔍 Busca Multi-Esfera e Autocomplete Integrado**: Busca com sugestões em tempo real para o Congresso Nacional (Câmara e Senado), Presidência, Governos Estaduais, Assembleias (ALERJ, ALESP) e Câmaras Municipais (ex: CMRJ / Rio de Janeiro, CMSP / São Paulo), com badges visuais de órgão e partido.
 *   **🏛️ Modelo de Dados Canônico Unificado**: Arquitetura escalável que unifica qualquer esfera pública em entidades normalizadas (`politicos`, `orgaos_publicos`, `mandatos`, `despesas_publicas`), permitindo cruzar fornecedores e empresas em qualquer município ou estado do Brasil.
 *   **⚖️ IA de Julgamento com Rodízio de Modelos (Score de Letalidade / Custo $0,00)**: todas as chamadas passam pelo gateway `src/services/ai/gateway` (catálogo em `registro.ts`, verificado por `npm run ia:verificar-modelos`):
     *   **Rodízio entre provedores gratuitos** (uma conta em cada): Google AI Studio (`gemini-2.5-flash-lite`, `gemini-flash-lite-latest`…), Groq (`openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`), OpenRouter (`openrouter/free`) e, se houver chave, Cerebras, Mistral, GitHub Models e Cloudflare Workers AI.
@@ -27,8 +27,8 @@ O coração do sistema é uma **Pipeline de Inteligência Artificial em Cascata 
     *   **CGU (convênios)**: Convênios federais recebidos pelas empresas e entidades investigadas.
     *   **ANAC**: Aeronaves registradas (RAB).
     *   **Diários oficiais municipais**: pelo [Querido Diário](https://queridodiario.ok.org.br/).
-    *   **Tribunais de Contas (TCEs)**: Cruzamento de prestação de contas estaduais e municipais (TCE-SE, TCE-SP, TCE-SC, TCE-RJ...).
-    *   **Fontes retiradas**: IBAMA; busca do Diário Oficial da União em `www.in.gov.br` (o `robots.txt` do site não permite robôs; o caminho oficial é o [INLABS](https://inlabs.in.gov.br)); e DENASUS (a página consultada só explica como as auditorias são criadas, não lista nenhuma).
+    *   **Tribunais de Contas (TCEs)**: Cruzamento de prestação de contas estaduais e municipais (TCE-SP, TCE-SC, TCE-RJ...).
+    *   **Fontes retiradas**: IBAMA; busca do Diário Oficial da União em `www.in.gov.br` (o `robots.txt` do site não permite robôs; o caminho oficial é o [INLABS](https://inlabs.in.gov.br)); e DENASUS (a página consultada só explica como as auditorias são criadas, não lista nenhuma). Também saíram a carga da **ALERJ** (o `robots.txt` do portal DOCIGP proíbe robôs e não há arquivo de dados abertos; a instância pública mostra o que guardou até 30/11/2026) e a de **Aracaju** (os endereços da prefeitura e do TCE-SE não existem mais, e a base trazia o CNPJ da prefeitura no lugar do CNPJ do fornecedor).
 *   **💸 Dossiê de Patrimônio**: Exibição centralizada dos bens declarados ao TSE e varredura de sócios.
 *   **🔗 Malha Societária Dinâmica**: Pivotamento societário automático (QSA) com 1 clique para rastrear donos de empresas suspeitas.
 *   **🕷️ Grafo Investigativo Interativo (React Flow)**: Canvas visual *drag-and-drop* para mapeamento da rede de corrupção ou influência.
@@ -151,8 +151,6 @@ Para rodar o ecossistema completo de IA e extração de dados, você precisará 
 
    # Estados e municípios
    npm run sync:alesp                           # Despesas de gabinete da ALESP
-   npm run sync:alerj                           # Despesas de gabinete da ALERJ
-   npm run sync:aracaju                         # Aracaju
    npx tsx scripts/etl/sync-cmrj-servidores.ts  # Servidores da Câmara do Rio
    npx tsx scripts/etl/cmrj_cotas_etl.ts        # Cotas da Câmara do Rio (requer Playwright)
    ```
@@ -196,7 +194,7 @@ O schema principal está em [`supabase/schema.sql`](supabase/schema.sql). O banc
 | **CEAP** | `ceap_despesas_cache` + 4 views | Despesas parlamentares federais (Câmara e Senado) |
 | **TSE** | `tse_eleitos`, `tse_bens`, `tse_campanha_contas` | Eleitos (base da busca), patrimônio, doadores e fornecedores de campanha |
 | **Empresas** | `socios_politicos`, `ceap_fornecedores_ano`, `pncp_contratos_cache` | Empresas dos eleitos (QSA), cota somada por fornecedor, contratos por órgão |
-| **Assembleias** | `alesp_despesas`, `alerj_despesas` + 2 views | Despesas de gabinete da ALESP e da ALERJ |
+| **Assembleias** | `alesp_despesas`, `alerj_despesas` + 2 views | Despesas de gabinete da ALESP e da ALERJ. A da ALERJ não tem mais carga: numa instalação nova ela fica vazia, e o dossiê avisa que não achou o deputado |
 | **Emendas** | `emendas_pix` + 2 views | Emendas PIX (Transferências Especiais) |
 | **Sanções (CGU)**| `cgu_sancoes_cache` | Sanções administrativas (CEIS e CNEP). CEAF, CEPIM e cargos públicos são consultados ao vivo, com a `TRANSPARENCIA_API_KEY` |
 | **CMRJ** | `cmrj_despesas`, `cmrj_vereador_gabinete`, `cmrj_servidores` | Câmara Municipal do Rio de Janeiro |

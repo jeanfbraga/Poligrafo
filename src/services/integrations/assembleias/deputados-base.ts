@@ -7,6 +7,7 @@
  * Bacellar, presidente da ALERJ, em 12/10/2026): em produção "Nenhum político
  * encontrado". A lista da assembleia diz quem recebe verba de gabinete hoje.
  */
+import { CARGO_TSE, mandatosVigentes } from "@/lib/janela-mandato";
 import { escolherPorNome, nomesBatem } from "@/lib/nome-parlamentar";
 import { supabasePerfilAdmin } from "@/lib/supabase-perfil";
 
@@ -30,7 +31,7 @@ interface LinhaDeputado {
 	ultimo_mes?: string | null;
 }
 
-/** Sem verba há mais que isto (contando do mês mais recente da base) = fora do exercício. */
+/** Sem verba há mais que isto (contando do último mês bem coberto da base) = fora do exercício. */
 const MESES_SEM_VERBA = 3;
 
 function mesesEntre(de: string, ate: string): number {
@@ -49,8 +50,9 @@ function mesAno(data: string): string {
 	return `${String(d.getUTCMonth() + 1).padStart(2, "0")}/${d.getUTCFullYear()}`;
 }
 
-const CASAS: Record<CasaEstadual, { visao: string; uf: string }> = {
-	ALERJ: { visao: "alerj_deputados", uf: "RJ" },
+/** `parada`: a base não recebe mais carga (a ALERJ proíbe robôs), então ela não prova que alguém saiu do mandato. */
+const CASAS: Record<CasaEstadual, { visao: string; uf: string; parada?: boolean }> = {
+	ALERJ: { visao: "alerj_deputados", uf: "RJ", parada: true },
 	ALESP: { visao: "alesp_deputados", uf: "SP" },
 };
 
@@ -76,14 +78,27 @@ export function candidatoDaAssembleia<C extends CasaEstadual>(casa: C, deputado:
 	const uf = CASAS[casa].uf;
 	const base = { ref: `${casa}:DEPUTADO_ESTADUAL:${encodeURIComponent(nome)}:`, id: nome, nome: deputado.toUpperCase(), uf, casa };
 	if (!semVerbaDesde) return { ...base, cargo: `Deputado Estadual (${uf})` };
-	return { ...base, cargo: `Ex-deputado estadual (${uf}) — sem verba de gabinete desde ${mesAno(semVerbaDesde)}`, emExercicio: false };
+	const titulo = CASAS[casa].parada ? `Deputado Estadual (${uf})` : `Ex-deputado estadual (${uf})`;
+	return { ...base, cargo: `${titulo} — sem verba de gabinete desde ${mesAno(semVerbaDesde)}`, emExercicio: false };
 }
 
-function maisRecenteDaBase(linhas: LinhaDeputado[]): string | null {
-	return linhas.reduce<string | null>((m, d) => (d.ultimo_mes && (!m || d.ultimo_mes > m) ? d.ultimo_mes : m), null);
+/**
+ * Último mês que a maioria dos deputados alcança. O mês mais novo costuma estar pela metade: em
+ * 28/12/2026 um só deputado do RJ tinha gasto em 09/2026, e isso marcava outros três como fora do mandato.
+ */
+export function ultimoMesCoberto(linhas: { ultimo_mes?: string | null }[]): string | null {
+	const meses = linhas.flatMap((d) => (d.ultimo_mes ? [d.ultimo_mes] : [])).sort().reverse();
+	return meses[Math.ceil(meses.length / 2) - 1] ?? null;
 }
 
-/** Deputados com verba no ano passado ou neste e com o nome buscado. Base fora do ar: []. */
+/** Verba no ano passado ou neste, e dentro do mandato vigente (a lista antiga não vale para a legislatura nova). */
+function doMandatoAtual(d: LinhaDeputado, agora: Date): boolean {
+	if (d.ultimo_ano < agora.getFullYear() - 1) return false;
+	const inicio = mandatosVigentes(CARGO_TSE.DEPUTADO_ESTADUAL, agora)[0]?.inicio;
+	return !d.ultimo_mes || !inicio || d.ultimo_mes >= inicio;
+}
+
+/** Deputados do mandato atual com verba no ano passado ou neste e com o nome buscado. Base fora do ar: []. */
 export async function deputadosDaAssembleiaNaBase<C extends CasaEstadual>(
 	casa: C,
 	busca: string,
@@ -96,8 +111,8 @@ export async function deputadosDaAssembleiaNaBase<C extends CasaEstadual>(
 		return [];
 	}
 	const linhas = (data ?? []) as LinhaDeputado[];
-	const maisRecente = maisRecenteDaBase(linhas);
-	const recentes = linhas.filter((d) => d.ultimo_ano >= agora.getFullYear() - 1);
+	const recentes = linhas.filter((d) => doMandatoAtual(d, agora));
+	const maisRecente = ultimoMesCoberto(recentes);
 	const batem = recentes.filter((d) => bateComBusca(d.deputado, busca));
 	// Com um nome exato entre vários parecidos, fica só ele (mesma regra das despesas).
 	const exato = escolherPorNome(batem, busca, (d) => d.deputado);
@@ -107,7 +122,7 @@ export async function deputadosDaAssembleiaNaBase<C extends CasaEstadual>(
 }
 
 /**
- * Cargo para o nó PESSOA de quem veio por ref de assembleia: "Ex-deputado estadual … desde MM/AAAA"
+ * Cargo para o nó PESSOA de quem veio por ref de assembleia: "… sem verba de gabinete desde MM/AAAA"
  * quando a lista da assembleia mostra que a verba parou (ex.: mandato cassado). null = em
  * exercício, nome ausente/ambíguo ou base fora do ar (vale o cargo de sempre).
  */

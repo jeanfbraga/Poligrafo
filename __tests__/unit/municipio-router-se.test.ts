@@ -1,38 +1,24 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import * as roteador from '../../src/app/api/investigar/municipios/router';
-import * as aracajuModule from '../../src/app/api/investigar/estados/se/aracaju';
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as roteador from "../../src/app/api/investigar/municipios/router";
 
-const { buscarDespesasMunicipalMestre } = roteador;
+/**
+ * A base própria de Aracaju saiu em 28/12/2026: gravava o CNPJ da prefeitura como se fosse o do
+ * fornecedor e era consultada por qualquer pedaço do nome do vereador. Os contratos do órgão vêm do PNCP.
+ */
+describe("Municipal Router: Sergipe (SE)", () => {
+	afterEach(() => vi.unstubAllGlobals());
 
-describe('Municipal Router: Sergipe & Aracaju (SE)', () => {
-	beforeEach(() => {
-		vi.restoreAllMocks();
+	it("vereador de Aracaju ou do interior: nenhuma consulta e nenhum contrato pelo nome", async () => {
+		const rede = vi.fn(async () => new Response("[]"));
+		vi.stubGlobal("fetch", rede);
+		for (const municipio of ["aracaju", "lagarto"]) {
+			expect(await roteador.buscarDespesasMunicipalMestre("SE", "12345678900", "Levi Oliveira", municipio, "CAMARA_MUNICIPAL_LOCAL")).toEqual([]);
+		}
+		expect(rede).not.toHaveBeenCalled();
+		expect(roteador.TCES_APOSENTADOS.SE).toContain("404");
 	});
 
-	it('a varredura de municípios no TSE ao vivo saiu (o vereador vem da base de eleitos)', () => {
-		expect('buscarMunicipalMestre' in roteador).toBe(false);
-		expect('buscarMunicipalSE' in aracajuModule).toBe(false);
-	});
-
-	it('deve rotear UF=SE para buscarDespesasAracaju no buscarDespesasMunicipalMestre', async () => {
-		const mockDespesas = [
-			{
-				tipoDespesa: 'Cota de Gabinete (CMA)',
-				fornecedor: 'FORNECEDOR ARACAJU',
-				cnpjFornecedor: '12345678000199',
-				valorLiquido: 2500,
-				dataDocumento: '2026-03-10',
-				descricao: 'Combustível',
-				urlDocumento: 'https://aracaju.se.leg.br'
-			}
-		];
-
-		const spy = vi.spyOn(aracajuModule, 'buscarDespesasAracaju').mockResolvedValueOnce(mockDespesas);
-
-		const resultado = await buscarDespesasMunicipalMestre('SE', '12345678900', 'Elber Batalha', 'aracaju', 'CAMARA_MUNICIPAL');
-
-		expect(spy).toHaveBeenCalledWith('12345678900', 'Elber Batalha', 'aracaju', 'CAMARA_MUNICIPAL');
-		expect(resultado).toHaveLength(1);
-		expect(resultado[0].fornecedor).toBe('FORNECEDOR ARACAJU');
+	it("a varredura de municípios no TSE ao vivo saiu (o vereador vem da base de eleitos)", () => {
+		expect("buscarMunicipalMestre" in roteador).toBe(false);
 	});
 });

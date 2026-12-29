@@ -74,8 +74,8 @@ async function executivo(e: Execucao, ref: string): Promise<any> {
 const EXECUTIVOS = /^(GOVERNADOR|PREFEITO|PRESIDENTE):/;
 
 /**
- * ALERJ/ALESP: sem verba de gabinete há mais de 3 meses, o nó PESSOA diz "Ex-deputado
- * estadual … desde MM/AAAA" (Rodrigo Bacellar, diploma cassado em 2026).
+ * ALERJ/ALESP: sem verba de gabinete há mais de 3 meses, o nó PESSOA diz desde quando. Só na ALESP,
+ * que tem carga semanal, o cargo vira "Ex-deputado estadual".
  */
 async function comSituacaoNaAssembleia(local: any): Promise<any> {
 	if (local.casa !== "ALERJ" && local.casa !== "ALESP") return local;

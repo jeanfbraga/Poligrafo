@@ -51,7 +51,7 @@ describe("Presidente API Route", () => {
 		expect(res.status).toBe(200);
 		const texto = await res.text();
 		const data = JSON.parse(texto);
-		expect(data.perfil).toMatchObject({ id: "lula", mandato: "01/01/2023 - 31/12/2026" });
+		expect(data.perfil).toMatchObject({ id: "lula", mandato: expect.stringMatching(/^01\/01\/2023 - 04\/01\/20(27|31)$/) });
 		expect(data.tse.cpf).toMatch(/^\*{3}\.\d{3}\.\d{3}-\*{2}$/);
 		expect(texto).not.toMatch(/"\d{11}"/);
 		expect((await (await pedir("bolsonaro")).json()).perfil.mandato).toBe("01/01/2019 - 31/12/2022");

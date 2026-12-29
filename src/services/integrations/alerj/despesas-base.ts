@@ -1,13 +1,16 @@
 /**
  * Despesas de gabinete da ALERJ (verba de gabinete do DOCIGP) pela base
- * `alerj_despesas` (Banco de Perfil), carregada por scripts/etl/alerj-docigp-sync.ts.
+ * `alerj_despesas` (Banco de Perfil).
  *
- * Antes: o pipe não trazia despesa nenhuma do deputado do RJ (só um nó
- * "ALERJ" para abrir o robô de navegador à mão, que não roda na Vercel).
+ * A carga parou em 30/11/2026: o robots.txt do portal novo proíbe robôs (`Disallow: /`) e não há
+ * arquivo de dados abertos. O que já estava guardado continua valendo, com a data à vista.
  */
 import { escolherPorNome } from "@/lib/nome-parlamentar";
 import { supabasePerfilAdmin } from "@/lib/supabase-perfil";
 
+/** Última carga da base. Aparece junto da fonte, para ninguém ler a falta de gasto novo como "não gastou". */
+export const BASE_ATE = "30/11/2026";
+/** Só link para a pessoa conferir; o código não abre esse endereço. */
 export const URL_DOCIGP = "https://docigp.alerj.rj.gov.br/transparencia";
 
 export interface DeputadoAlerj {
@@ -15,6 +18,9 @@ export interface DeputadoAlerj {
 	deputado: string;
 	ultimo_ano: number;
 }
+
+/** Maiores gastos lidos por deputado. */
+const LIMITE = 300;
 
 type ClienteSupabase = Pick<typeof supabasePerfilAdmin, "from">;
 
@@ -28,7 +34,7 @@ function paraDespesa(r: Record<string, any>) {
 		dataDocumento: r.data || `${r.ano}-${String(r.mes).padStart(2, "0")}-01`,
 		numeroDocumento: r.numero_documento || null,
 		urlDocumento: URL_DOCIGP,
-		fonte: "ALERJ — DOCIGP",
+		fonte: `ALERJ — DOCIGP (base até ${BASE_ATE})`,
 	};
 }
 
@@ -60,7 +66,7 @@ export async function buscarDespesasAlerjDaBase(
 		.eq("deputado_id", deputado.deputado_id)
 		.gte("ano", anoMinimo)
 		.order("valor", { ascending: false })
-		.limit(300);
+		.limit(LIMITE);
 	if (r.error) {
 		avisar(r.error.message);
 		return null;
@@ -90,8 +96,9 @@ export async function despesasAlerjParaOPipe(
 		});
 		return [];
 	}
+	const quantas = r.despesas.length === LIMITE ? `As ${LIMITE} maiores despesas` : `${r.despesas.length} despesa(s)`;
 	sendEvent("STATUS", {
-		msg: `[ALERJ] ${r.despesas.length} despesa(s) de gabinete de ${r.deputado.deputado} desde ${anoMinimo}, pela base do DOCIGP.`,
+		msg: `[ALERJ] ${quantas} de gabinete de ${r.deputado.deputado} desde ${anoMinimo}. Nossa base vai até ${BASE_ATE}: o portal da ALERJ não aceita consulta automática.`,
 	});
 	return r.despesas.slice(0, 60);
 }

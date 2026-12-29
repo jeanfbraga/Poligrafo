@@ -2,17 +2,18 @@ import { NextResponse } from "next/server";
 import { checkRateLimit } from "@/lib/api-rate-limit";
 import { cacheSeCompleta } from "@/lib/cache-cdn";
 import { cpfParcial, filtroDoMes } from "@/lib/cpgf";
+import { CARGO_TSE, mandatosVigentes } from "@/lib/janela-mandato";
 import { buscarLancamentosDoMes, buscarResumoCpgf } from "@/lib/perfil-presidente";
 import presidentesTse from "@/services/integrations/data/presidentes.json";
 
 export const maxDuration = 60; // Next.js Vercel limit for Serverless (or 300 in pro)
 
-const VIP_MAP: Record<string, { nome: string; id: string; mandatoInicio: string; mandatoFim: string }> = {
+/** Sem `mandatoFim` = no cargo: o fim vem de lib/janela-mandato (desde 2027 a posse é em 5 de janeiro). */
+const VIP_MAP: Record<string, { nome: string; id: string; mandatoInicio: string; mandatoFim?: string }> = {
 	lula: {
 		nome: "Luiz Inácio Lula da Silva",
 		id: "lula",
 		mandatoInicio: "01/01/2023",
-		mandatoFim: "31/12/2026",
 	},
 	bolsonaro: {
 		nome: "Jair Messias Bolsonaro",
@@ -36,6 +37,11 @@ const VIP_MAP: Record<string, { nome: string; id: string; mandatoInicio: string;
 
 /** O cartão é recarregado uma vez por mês (cpgf-sync), e somar tudo lê até 30 páginas do banco. */
 const UM_DIA = 86_400;
+
+function fimDoMandatoVigente(): string {
+	const fim = mandatosVigentes(CARGO_TSE.PRESIDENTE)[0]?.fim ?? "";
+	return fim.split("-").reverse().join("/");
+}
 
 function montarTse(id: string) {
 	const tse = (presidentesTse as Record<string, any>)[id];
@@ -80,8 +86,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
 		perfil: {
 			id: targetId,
 			nome: vipInfo.nome,
-			cargo: targetId === "lula" ? "Presidente da República" : "Ex-Presidente da República",
-			mandato: `${vipInfo.mandatoInicio} - ${vipInfo.mandatoFim}`,
+			cargo: vipInfo.mandatoFim ? "Ex-Presidente da República" : "Presidente da República",
+			mandato: `${vipInfo.mandatoInicio} - ${vipInfo.mandatoFim ?? fimDoMandatoVigente()}`,
 		},
 		tse: montarTse(targetId),
 		cpgf,

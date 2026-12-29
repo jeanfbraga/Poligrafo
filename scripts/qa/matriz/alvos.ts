@@ -97,7 +97,7 @@ export const ALVOS: AlvoMatriz[] = [
 		alcada: "estadual",
 		consulta: { nome: "Rodrigo Bacellar", uf: "RJ" },
 		cargoEsperado: "Ex-deputado estadual (RJ) — sem verba de gabinete desde 03/2026",
-		exercita: "DOCIGP vira só mensagem; busca pela lista da ALERJ marca quem está sem verba (fora do exercício)",
+		exercita: "busca pela lista da ALERJ marca quem está sem verba (fora do exercício)",
 	},
 	{
 		id: "dep-estadual-mg",

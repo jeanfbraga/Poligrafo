@@ -23,6 +23,10 @@ type Dados = Record<string, any>;
 /** Paleta de categorias: tons neutros do sistema (sem cores de risco). */
 const PALETA = ["#9db4cc", "#3dff8b", "#4fd8e6", "#b69cff", "#7fd39b", "#4f9b6c"];
 
+/** A planilha da Câmara do Rio usa o nome da pasta do site como categoria. */
+const CATEGORIAS: Record<string, string> = { "abastecimento-e-manutencao": "Abastecimento e manutenção" };
+const nomeDaCategoria = (c: unknown) => CATEGORIAS[String(c)] ?? String(c ?? "Outros").replace(/-/g, " ");
+
 export interface EstadoRaioX {
 	aberto: boolean;
 	nome: string;
@@ -50,8 +54,9 @@ export function useRaioX() {
 }
 
 function GraficoCategorias({ categorias }: { categorias: Dados[] }) {
-	if (!categorias?.length) return null;
-	const top = categorias.slice(0, 6);
+	// Com uma categoria só, a pizza seria um círculo cheio: a lista abaixo já diz tudo.
+	if (!categorias || categorias.length < 2) return null;
+	const top = categorias.slice(0, 6).map((c) => ({ ...c, categoria: nomeDaCategoria(c.categoria), valor: c.valor }));
 	return (
 		<div className="pg-insp__sec">
 			<Label>Gastos por categoria</Label>
@@ -88,11 +93,11 @@ function MaioresCategorias({ categorias, max }: { categorias: Dados[]; max: numb
 				<div key={i} className="pg-stack">
 					<div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
 						<b style={{ color: "var(--pg-ink-1)", fontSize: "var(--pg-t-sm)" }}>
-							{i + 1}. {c.categoria}
+							{i + 1}. {nomeDaCategoria(c.categoria)}
 						</b>
 						<span style={{ color: "var(--pg-ink-1)" }}>{brl(c.valor)}</span>
 					</div>
-					<PixelBar value={Math.round((c.valor / max) * 100)} size="sm" label={c.categoria} />
+					<PixelBar value={Math.round((c.valor / max) * 100)} size="sm" label={nomeDaCategoria(c.categoria)} />
 				</div>
 			))}
 		</div>
@@ -127,7 +132,7 @@ function Resultado({ dados }: { dados: Dados }) {
 	const max = dados.gastosPorCategoria?.[0]?.valor || 1;
 	return (
 		<>
-			<Kv items={[{ key: "tot", label: "Total gasto (mandato atual)", value: brl(dados.totalGastos || 0), big: true }, { key: "n", label: "Registros", value: `${dados.totalNotas || 0} despesas analisadas` }]} />
+			<Kv items={[{ key: "tot", label: "Total gasto no período", value: brl(dados.totalGastos || 0), big: true }, { key: "n", label: "Registros", value: `${dados.totalNotas || 0} lançamentos mensais` }]} />
 			<GraficoCategorias categorias={dados.gastosPorCategoria} />
 			<MaioresCategorias categorias={dados.gastosPorCategoria} max={max} />
 			<EvolucaoMensal meses={dados.gastosMensais} />

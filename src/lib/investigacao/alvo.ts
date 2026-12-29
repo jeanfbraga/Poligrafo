@@ -44,9 +44,8 @@ function refLegislativa(p: PoliticoIndexado): string | undefined {
 
 function refMunicipal(p: PoliticoIndexado): string | undefined {
 	if (p.casa !== "CAMARA_MUNICIPAL" && p.casa !== "VEREADOR") return undefined;
-	const uf = p.uf || "SE";
-	const mun = p.municipio || "aracaju";
-	return `${uf}:VEREADOR:${mun}:${p.id || p.nome}`;
+	if (!p.uf || !p.municipio) return undefined;
+	return `${p.uf}:VEREADOR:${p.municipio}:${p.id || p.nome}`;
 }
 
 function refExecutiva(p: PoliticoIndexado): string | undefined {

@@ -78,7 +78,7 @@ describe("TCEs com fonte morta (roteador municipal)", () => {
 			expect(await buscarDespesasMunicipalMestre(uf, "x", "Fulano", "cidade", "PREFEITURA")).toEqual([]);
 		}
 		expect(aviso).toHaveBeenCalledWith("[TCE-MG] Fonte aposentada (TCE-MG: CKAN sem resource_id, falha de rede); despesas do município por TCE não consultadas. Os contratos da prefeitura vêm do PNCP.");
-		expect(aviso).toHaveBeenCalledTimes(5);
+		expect(aviso).toHaveBeenCalledTimes(Object.keys(TCES_APOSENTADOS).length);
 		aviso.mockRestore();
 	});
 });
